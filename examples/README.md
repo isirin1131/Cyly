@@ -33,6 +33,8 @@
 | [empty-classes.cy](empty-classes.cy) | 空类体、无字段类显式构造、类声明身份 | 3、11 |
 | [inheritance.cy](inheritance.cy) | super、方法重写、静态分派、父类值与指针视图 | 7、11 |
 | [field-constraints.cy](field-constraints.cy) | 继承字段 as 约束、原始联合类型、指针别名 | 11 |
+| [inherited-union-costs.cy](inherited-union-costs.cy) | 根类内联页、叶子类状态字节、按标签接收与定长记录读取 | 4、11 |
+| [inherited-union-workarounds.cy](inherited-union-workarounds.cy) | 页指针联合、分开的页与状态回调、复用零尾记录缓冲区 | 4、5、11 |
 | [exceptions.cy](exceptions.cy) | 精确匹配、联合捕获、未匹配异常向外传播 | 12 |
 | [explicit-memory.cy](explicit-memory.cy) | 调用方提供存储的具体类型池、显式回收、异常路径 | 1、5、12 |
 | [ast.cy](ast.cy) | 用递归结构联合表达并求值 2 + 3 * 4 | 3、4、5、10 |
