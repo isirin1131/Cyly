@@ -22,13 +22,14 @@
 | [scopes.cy](scopes.cy) | 局部 typedef、遮蔽、初始化式绑定、for 作用域 | 3、8 |
 | [objects.cy](objects.cy) | 结构同一性、值复制、递归指针与浅复制 | 3、5 |
 | [unions.cy](unions.cy) | 归一化、字面量成员、typeof、显式读取、可空指针 | 3、4 |
+| [singleton-reads.cy](singleton-reads.cy) | 单值成员读取、null、副作用、异常及嵌套单值字段 | 3、4 |
 | [union-storage.cy](union-storage.cy) | 跨成员读取、bool 字节解释、写入清零 | 4 |
 | [arrays-and-pointers.cy](arrays-and-pointers.cy) | 数组复制、重复填充、数组指针、指针转换 | 5、7 |
 | [strings.cy](strings.cy) | 只读字节视图、NUL、UTF-8 字节长度、内容比较 | 2、6 |
 | [expressions.cy](expressions.cy) | 优先级、赋值、求值顺序、短路、括号右值 | 3、7 |
 | [control-flow.cy](control-flow.cy) | while、for、具名跳转、else 归属、空语句 | 0、8 |
 | [functions.cy](functions.cy) | 递归、函数指针的参数与返回、函数指针联合 | 3、10 |
-| [static-initialization.cy](static-initialization.cy) | 前向引用、常量初值、运行期修改与常量上下文 | 3、9 |
+| [static-initialization.cy](static-initialization.cy) | const、前向引用、常量复合值、静态初始化与变量边界 | 3、9 |
 | [classes.cy](classes.cy) | 显式 init、默认参数、外部 impl、方法与函数指针字段 | 10、11 |
 | [empty-classes.cy](empty-classes.cy) | 空类体、无字段类显式构造、类声明身份 | 3、11 |
 | [inheritance.cy](inheritance.cy) | super、方法重写、静态分派、父类值与指针视图 | 7、11 |
@@ -45,7 +46,7 @@
 
 | 目录 | 完整构建输入（相对该目录） | 展示内容 | 预期打印值 |
 | --- | --- | --- | --- |
-| [modules/](modules/) | [helpers.cy](modules/helpers.cy)、[operations.cy](modules/operations.cy)、[main.cy](modules/main.cy) | 同模块跨文件声明、内部成员、export 与导入别名 | 42、21 |
+| [modules/](modules/) | [helpers.cy](modules/helpers.cy)、[operations.cy](modules/operations.cy)、[main.cy](modules/main.cy) | 同模块跨文件声明、内部成员、export、导入别名与常量 | 42、21、2 |
 | [impl-organization/](impl-organization/) | [shapes.cy](impl-organization/shapes.cy)、[area.cy](impl-organization/area.cy)、[perimeter.cy](impl-organization/perimeter.cy)、[main.cy](impl-organization/main.cy) | 按操作跨文件组织外部 impl，导出方法访问内部字段 | 20、18、9、12 |
 | [cyclic-imports/](cyclic-imports/) | [even.cy](cyclic-imports/even.cy)、[odd.cy](cyclic-imports/odd.cy)、[main.cy](cyclic-imports/main.cy) | 循环导入与先收集导出签名，有限深度相互递归 | true、true、false |
 | [structural-modules/](structural-modules/) | [producer.cy](structural-modules/producer.cy)、[consumer.cy](structural-modules/consumer.cy)、[main.cy](structural-modules/main.cy) | 跨模块结构同一性、声明顺序不同的字段 | 7 |

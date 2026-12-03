@@ -5,6 +5,8 @@
 | 文件 | 预期拒绝原因 | 规范依据 |
 | --- | --- | --- |
 | [chained-assignment.cy](chained-assignment.cy) | 赋值不能用于表达式或连续赋值 | 赋值规则，D11 |
+| [constant-evaluation.cy](constant-evaluation.cy) | 常量求值读取变量、常量依赖成环 | §3.3、§9.2，D04、D05、D11、D16 |
+| [constant-storage.cy](constant-storage.cy) | 对常量及其字段或元素写入、取地址 | §3.3、§3.6，D11 |
 | [implicit-conversion.cy](implicit-conversion.cy) | 已定型 i32 不隐式转为 i64 | §3.2、§7.2，D10 |
 | [union-literal.cy](union-literal.cy) | 联合没有字面量类型 1，不回退为 i32 | §4.4，D33 |
 | [parenthesized-place.cy](parenthesized-place.cy) | 括号表达式不能作赋值目标 | §3.6、§7.3，D11 |
