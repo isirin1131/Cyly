@@ -154,7 +154,7 @@ NullLiteral = "null";
   [声明与结构], [`typedef`、`class`、`extends`、`impl`、`func`、`module`、`import`、`export`、`from`、`super`],
   [控制流与异常], [`if`、`else`、`while`、`for`、`break`、`continue`、`return`、`try`、`catch`、`throw`],
   [运算与内建操作], [`not`、`and`、`or`、`as`、`to`、`typeof`、`print`],
-  [字面量与特殊名], [`true`、`false`、`null`、`void`、`init`],
+  [字面量与特殊名], [`true`、`false`、`null`、`void`、`init`、`self`],
   [内建基础类型名], [`i8`、`i16`、`i32`、`i64`、`u8`、`u16`、`u32`、`u64`、`f32`、`f64`、`bool`、`string`],
 )
 
@@ -266,11 +266,9 @@ ObjectType = "{", ObjectField, { ",", ObjectField }, [ "," ], "}";
 (* 结构对象中的一个字段名与字段类型 *)
 ObjectField = Identifier, ":", TypeExpr;
 (* 一般表达式入口 *)
-Expr = Assignment;
+Expr = LogicalOr;
 (* 常量表达式的语法入口，与一般表达式同形 *)
 ConstExpr = Expr;
-(* 赋值层表达式，赋值运算向右结合 *)
-Assignment = LogicalOr, [ "=", Assignment ];
 (* 逻辑或层表达式 *)
 LogicalOr = LogicalAnd, { "or", LogicalAnd };
 (* 逻辑与层表达式 *)
@@ -301,14 +299,14 @@ Unary = ("not" | "~" | "+" | "-" | "&"), Unary | Postfix;
 (* 基本表达式后连续附加后缀的表达式 *)
 Postfix = Primary, { Suffix };
 (* 字段、解引用、类型读取、转换、下标或调用后缀 *)
-Suffix = ".", Identifier | ".*"
+Suffix = ".", Identifier | "->", Identifier | ".*"
        | ".as", "(", TypeExpr, ")"
        | ".to", "(", DeclType, ")"
        | "[", Expr, "]" | "(", [ Arguments ], ")";
 (* 调用时的非空实参列表 *)
 Arguments = Expr, { ",", Expr };
 (* 标识符、字面量、构造或括号分组等基本表达式 *)
-Primary = Identifier | Literal | ArrayLiteral | ObjectLiteral
+Primary = Identifier | "self" | Literal | ArrayLiteral | ObjectLiteral | ClassLiteral
         | ClassInitExpr | SuperCallExpr | SuperInitExpr
         | "(", Expr, ")";
 (* 定长数组字面量，可枚举或重复填充 *)
@@ -318,20 +316,25 @@ ArrayLiteral = "[", Expr, { ",", Expr }, "]"
 ObjectLiteral = "{", [ FieldInit, { ",", FieldInit }, [ "," ] ], "}";
 (* 对象字面量中的一个字段初始化项 *)
 FieldInit = Identifier, ":", Expr;
+(* 类构造中的一个具名字段初始化项 *)
+ClassFieldInit = ".", Identifier, "=", Expr;
+(* 显式类名及具名字段构造，不调用 init *)
+ClassLiteral = ClassName, "{",
+               [ ClassFieldInit, { ",", ClassFieldInit }, [ "," ] ], "}";
 (* 通过类名显式调用 init 的表达式 *)
 ClassInitExpr = ClassName, ".", "init", "(", [ Arguments ], ")";
 (* 调用直接父类普通方法的表达式 *)
 SuperCallExpr = "super", ".", Identifier, "(", [ Arguments ], ")";
 (* 委托父类 init 并初始化子类字段的表达式 *)
 SuperInitExpr = "super", ".", "init", "(", [ Arguments ], ")", "{",
-                [ FieldInit, { ",", FieldInit }, [ "," ] ], "}";
+                [ ClassFieldInit, { ",", ClassFieldInit }, [ "," ] ], "}";
 ```
 
 === 优先级与结合性 <sec-grammar-precedence>
 
 #block(breakable: false)[#matrix(
   table.header([*从高到低*], [*运算类别*]),
-  [1], [后缀：成员 `.`、下标 `[]`、调用 `()`、解引用 `.*`、联合读取 `.as(T)`、类型转换 `.to(T)`；左结合链式组合],
+  [1], [后缀：成员 `.` 与 `->`、下标 `[]`、调用 `()`、解引用 `.*`、联合读取 `.as(T)`、类型转换 `.to(T)`；左结合链式组合],
   [2], [一元前缀：`not`、`~`、`+`、`-`、`&`（取地址／取函数指针）],
   [3], [乘、除、取模：`*`、`/`、`%`；左结合],
   [4], [加、减：`+`、`-`；左结合],
@@ -343,14 +346,13 @@ SuperInitExpr = "super", ".", "init", "(", [ Arguments ], ")", "{",
   [10], [按位或：`|`；左结合],
   [11], [逻辑与：`and`；左结合],
   [12], [逻辑或：`or`；左结合],
-  [13], [赋值：`=`；右结合],
 )]
 
 所有后缀运算同属最高优先级并从左到右链式结合：例如 `ptr.as(*Node).*.id` 依次读取指针成员、解引用、访问字段；`value.as(i32).to(i64)` 先读取联合成员再执行数值转换。后缀优先级高于一元前缀，因此转换负值须写 `(-x).to(i64)`，转换取地址结果须写 `(&child).to(*Parent)`。一元 `&` 为取地址／取函数指针，二元 `&` 为按位与；类型表达式中的 `|` 由本节的类型产生式解释，不受表达式优先级表支配。
 
 类型前缀 `*` 与 `[N]` 的结合优先级高于 `|`：`*T | null` 表示指针与 `null` 的联合，`[4]i32 | null` 表示整个数组与 `null` 的联合。类型位置的括号用于分组。
 
-`->` 右侧按完整 `ReturnType`（即 `DeclType | "void"`）解析；若需将函数指针类型作为外层联合的一个成员，须先用括号包裹整个函数指针类型，如 `(*func(i32) -> i32) | null`。
+函数指针类型中的 `->` 右侧按完整 `ReturnType`（即 `DeclType | "void"`）解析；若需将函数指针类型作为外层联合的一个成员，须先用括号包裹整个函数指针类型，如 `(*func(i32) -> i32) | null`。
 
 结构对象类型至少有一个字段，字段以逗号分隔，允许末尾逗号；对象字面量允许空花括号。类体是否为空由 `ClassDecl` 定义，不受 `ObjectType` 的非空要求约束。
 
@@ -360,15 +362,24 @@ typedef Empty = {}; // 错误：typedef 结构对象至少需要一个字段
 
 == 简单声明与语句 <sec-grammar-simple-statements>
 
-本节在已定义的表达式与类型写法上，定义声明、跳转、打印、返回、抛出及表达式语句；这些形式均不包含语句主体。
+本节在已定义的表达式与类型写法上，定义声明、赋值、跳转、打印、返回、抛出及表达式语句；这些形式均不包含语句主体。
 
 ```ebnf
 (* typedef 类型别名声明 *)
 TypeDecl = "typedef", Identifier, "=", TypeExpr, ";";
 (* 带显式类型与初值的变量声明 *)
 VariableDecl = DeclType, Identifier, "=", Expr, ";";
+(* 赋值及复合赋值使用的记号 *)
+AssignmentOp = "=" | "+=" | "-=" | "*=" | "/=" | "%="
+             | "&=" | "|=" | "^=" | "<<=" | ">>=";
+(* 不含分号的赋值部分，左侧须为可写存储位置 *)
+Assignment = Expr, AssignmentOp, Expr;
+(* 以分号结束的赋值语句，不产生值 *)
+AssignmentStmt = Assignment, ";";
 (* for 头部的初始化部分，不含分隔分号 *)
-ForInit = DeclType, Identifier, "=", Expr | Expr;
+ForInit = DeclType, Identifier, "=", Expr | Assignment | Expr;
+(* for 头部的步进部分，不含分号 *)
+ForStep = Assignment | Expr;
 (* 退出循环或具名结构的 break 语句 *)
 BreakStmt = "break", [ Identifier ], ";";
 (* 继续循环的 continue 语句 *)
@@ -397,7 +408,7 @@ BlockItem = TypeDecl | VariableDecl | Statement;
 (* 语句入口，不含变量或 typedef 声明 *)
 Statement = Block | IfStmt | WhileStmt | ForStmt | NamedStmt
           | BreakStmt | ContinueStmt | PrintStmt
-          | ReturnStmt | TryStmt | ThrowStmt | ExprStmt | ";";
+          | ReturnStmt | TryStmt | ThrowStmt | AssignmentStmt | ExprStmt | ";";
 (* if 条件分支语句 *)
 IfStmt = "if", "(", Expr, ")", Statement,
          [ "else", Statement ];
@@ -405,7 +416,7 @@ IfStmt = "if", "(", Expr, ")", Statement,
 WhileStmt = "while", "(", Expr, ")", Statement;
 (* C 式 for 循环语句 *)
 ForStmt = "for", "(", [ ForInit ], ";", [ Expr ], ";",
-          [ Expr ], ")", Statement;
+          [ ForStep ], ")", Statement;
 (* 带标签的块、条件分支或循环 *)
 NamedStmt = Identifier, ":", (Block | IfStmt | WhileStmt | ForStmt);
 (* 带一个 catch 分支的 try 语句 *)
@@ -439,30 +450,31 @@ if (true) { typedef Count = i32; Count n = 1; }  // 合法
 Parameter = DeclType, Identifier, [ "=", ConstExpr ];
 (* 函数签名中的非空形参列表 *)
 Parameters = Parameter, { ",", Parameter };
-(* 具名函数定义；也复用于类内普通方法 *)
+(* 具名普通函数定义 *)
 FunctionDecl = "func", Identifier, "(", [ Parameters ], ")",
                "->", ReturnType, Block;
 (* 类中一个字段的声明 *)
 FieldDecl = TypeExpr, Identifier, ";";
-(* 继承字段的 as 声明形式 *)
-FieldAccessDecl = Identifier, "as", TypeExpr, ";";
-(* 类内普通方法定义 *)
-MethodDecl = FunctionDecl;
+(* 方法的特殊接收者，其所属类由方法声明位置确定 *)
+ReceiverParameter = "self";
+(* 类内普通方法定义，接收者必须位于首位 *)
+MethodDecl = "func", Identifier, "(", ReceiverParameter,
+             [ ",", Parameters ], ")", "->", ReturnType, Block;
 (* 显式初始化函数 init 的定义 *)
 InitDecl = "func", "init", "(", [ Parameters ], ")",
            "->", Identifier, Block;
-(* 类内的字段、方法、init 或继承字段访问约束 *)
-ClassMember = [ "export" ], (FieldDecl | MethodDecl | InitDecl)
-            | FieldAccessDecl;
+(* 类内的字段、方法或 init *)
+ClassMember = [ "export" ], (FieldDecl | MethodDecl | InitDecl);
 (* 类声明，可指定一个直接父类 *)
 ClassDecl = "class", Identifier, [ "extends", ClassName ],
             "{", { ClassMember }, "}";
 (* 同模块内的类外方法定义 *)
 ImplDecl = "impl", ClassName, ".", Identifier,
-           "(", [ Parameters ], ")", "->", ReturnType, Block;
+           "(", ReceiverParameter, [ ",", Parameters ], ")",
+           "->", ReturnType, Block;
 ```
 
-函数及方法定义必须显式给出参数类型与返回类型；函数指针签名只列参数类型，不写参数名。
+函数及方法定义必须显式给出普通参数类型与返回类型；特殊接收者只写 `self`，不附加类型；函数指针签名只列参数类型，不写参数名。
 
 == 模块与完整源文件 <sec-grammar-source>
 
@@ -653,9 +665,9 @@ print 1.0;            // 无期望类型：默认 f64
 
 `typedef` 结构对象采用规范化内存布局：字段先按对齐字节数从大到小排列，对齐要求相同的字段再按字段名 ASCII 字典序排列，编译器依此顺序执行目标平台所需的对齐与填充。结构完全相同的 `typedef` 结构对象具有一致的字段偏移、尺寸、对齐和内存布局。此规则不替代 @sec-class-layout 的 `class` 分层布局。
 
-`typedef` 结构对象的对象字面量按目标结构类型检查；`class` 实例的对象字面量构造受 @sec-class-init 限制。
+`typedef` 结构对象的对象字面量按目标结构类型检查；`class` 实例的具名构造表达式受 @sec-class-init 限制。
 
-对象字面量的字段集合必须与目标结构类型完全一致，不得遗漏、多出或重复字段；空字面量 `{}` 仅用于 @sec-class-init 规定的无字段类显式构造，不能构造 `typedef` 结构对象。目标字段类型为对应初始化表达式提供期望类型，适用 @sec-literal-typing 的字面量定型与 @sec-union-construct 的联合构造规则。各字段初始化式严格按字面量中的源码书写顺序从左到右求值，不受规范化内存布局影响。
+对象字面量的字段集合必须与目标结构类型完全一致，不得遗漏、多出或重复字段；空字面量 `{}` 不能构造 `typedef` 结构对象；无字段类使用 @sec-class-init 规定的 `ClassName {}`。目标字段类型为对应初始化表达式提供期望类型，适用 @sec-literal-typing 的字面量定型与 @sec-union-construct 的联合构造规则。各字段初始化式严格按字面量中的源码书写顺序从左到右求值，不受规范化内存布局影响。
 
 ```cy
 typedef Node = { value: i64, next: *Node | null };
@@ -710,16 +722,19 @@ func example() -> void {
 
 == 值、存储位置与布局 <sec-places-values>
 
+指针成员访问 `p->member` 是 `p.*.member` 的简写，只解引用一层，接收者表达式只求值一次。两者具有相同的可见性、静态类型、存储位置、取地址及调用规则；`p` 须为指向类或结构对象的指针。`p->method(args)` 沿用普通方法调用规则，`p->callback(args)` 在成员为函数指针字段时只传入括号内的实参。函数签名中的 `->` 仍用于返回类型，与表达式中的成员后缀按语法位置区分。
+
 表达式结果区分为*存储位置*（具有内存存储承载的位置）与*右值*（不传递存储承载的纯值）：
 
-- *存储位置*严格由以下四类表达式产生，且均为*可写存储位置*：
+- *存储位置*由以下表达式产生，且均为*可写存储位置*：
   - 变量标识符 `id`（含模块级变量、局部变量、函数参数与 `catch` 接收变量；普通函数名与类名不是存储位置）；
+  - 当前方法的 `self`，直接表示所绑定的实例存储位置（@sec-method-binding）；
   - 数据指针或类指针解引用 `expr.*`（无论 `expr` 是否带括号）；
   - 指针下标 `ptr_expr[i]`（无论 `ptr_expr` 是否带括号）；
   - 以存储位置为基底的定长数组下标 `place[i]`，以及 `typedef` 结构对象或 `class` 对象的可访问字段访问 `place.field`。
-- *右值*包括字面量、括号表达式 `(expr)`、算术／位／逻辑／比较／赋值表达式的结果、函数与方法调用、类构造表达式、字符串字节读取 `s[i]`、联合读取 `.as(T)`、显式转换 `.to(T)`、长度属性 `.len`，以及以右值为基底的数组下标和字段访问。右值不能作为赋值目标（@sec-assignment）、取地址操作数（@sec-pointers）或 `typeof` 查询参数（@sec-typeof）。
+- *右值*包括字面量、括号表达式 `(expr)`、算术／位／逻辑／比较表达式的结果、函数与方法调用、类构造表达式、字符串字节读取 `s[i]`、联合读取 `.as(T)`、显式转换 `.to(T)`、长度属性 `.len`，以及以右值为基底的数组下标和字段访问。右值不能作为赋值目标（@sec-assignment）、取地址操作数（@sec-pointers）或 `typeof` 查询参数（@sec-typeof）。
 
-赋值、初始化、按值传参与返回均复制值本身；含指针或 `string` 视图的复合值仅复制指针地址或视图结构，不复制所指数据，也不延长其寿命。`typedef` 结构对象采用 @sec-struct-objects 的规范化字段布局；`class` 对象仅由字段构成，不含隐式 vptr、对象头或生命周期元数据，采用 @sec-class-layout 的分层规范化布局。
+普通赋值、初始化、按值传参与返回均复制值本身；方法的特殊 `self` 接收者按 @sec-method-binding 绑定实例位置；含指针或 `string` 视图的复合值仅复制指针地址或视图结构，不复制所指数据，也不延长其寿命。`typedef` 结构对象采用 @sec-struct-objects 的规范化字段布局；`class` 对象仅由字段构成，不含隐式 vptr、对象头或生命周期元数据，采用 @sec-class-layout 的分层规范化布局。
 
 = 联合类型与显式类型读取 <ch-unions>
 
@@ -765,7 +780,7 @@ i32 current = typeof(value); // 错误：typeof 仅允许出现在成员测试�
 
 == 显式读取与写入清零 <sec-union-read>
 
-联合读取 `.as()` 的目标类型必须是该联合归一化后的成员类型之一（包括整数、字符串、布尔等字面量类型成员），否则为编译错误；尺寸相同或更宽的非成员类型同样不得作为目标。`.as()` 按目标类型直接解释联合存储字节并产生该目标类型的右值，不执行运行期成员匹配检查，也不作为写入联合存储的左值入口（@sec-field-as 中的继承字段 `field as T;` 复用同一关键字声明编译期访问约束，不改变此处的跨成员读取语义）。
+联合读取 `.as()` 的目标类型必须是该联合归一化后的成员类型之一（包括整数、字符串、布尔等字面量类型成员），否则为编译错误；尺寸相同或更宽的非成员类型同样不得作为目标。`.as()` 按目标类型直接解释联合存储字节并产生该目标类型的右值，不执行运行期成员匹配检查，也不作为写入联合存储的左值入口。
 
 语言允许读取非当前成员类型（含非当前成员的字面量类型），成员不匹配本身不构成未定义行为。`.as()` 不进行数值转换，不改写底层存储字节或当前成员标签，其操作数正常按表达式规则求值。
 
@@ -865,7 +880,7 @@ typedef Result = { ok: true, value: i32 } | { ok: false, error: string };
 
 一元前缀 `&` 仅允许以下三种形式，其余操作数（如字面量、括号右值 `&(a)`、函数调用结果、字符串字节 `s[i]` 等右值）均为编译错误：
 
-- `&place`：取得存储位置 `place`（@sec-places-values）的内存地址，静态类型为 `*T`（`T` 为该位置的静态类型或类名；对声明了 `as` 约束的继承字段取地址得到指向原始字段类型的指针，见 @sec-field-as）。
+- `&place`：取得存储位置 `place`（@sec-places-values）的内存地址，静态类型为 `*T`（`T` 为该位置的静态类型或类名）。
 - `&func_name`：取得模块级普通函数的函数指针（@sec-func-decl）。
 - `&ClassName.method`：取得当前位置可访问的类方法的函数指针（@sec-dispatch-super）。
 
@@ -932,7 +947,7 @@ string bad = left + right; // 错误：不提供字符串拼接运算符
 
 == 求值顺序 <sec-eval-order>
 
-表达式各子项严格从左到右求值；赋值表达式先求左侧目标存储位置，再求右侧值并写入。`and` 与 `or` 采用从左到右短路求值：前者左操作数为 `false` 时不求右操作数，后者左操作数为 `true` 时不求右操作数。运算符优先级与结合性仅决定语法树分组，不改变从左到右的求值顺序。
+表达式各子项严格从左到右求值；普通赋值语句先求左侧目标存储位置，再求右侧值并写入。`and` 与 `or` 采用从左到右短路求值：前者左操作数为 `false` 时不求右操作数，后者左操作数为 `true` 时不求右操作数。运算符优先级与结合性仅决定语法树分组，不改变从左到右的求值顺序。
 
 按值传递的函数实参在各自求值时即完成取值：例如在 `f(value, mutate(&value))` 中，第二个实参对 `value` 原存储的修改不会改变第一个实参已取得的值（若该值内部含指针或 `string` 视图，其所指外部数据仍遵循 @sec-places-values 的浅复制规则）。
 
@@ -1058,16 +1073,22 @@ u64 shifted = bits << count; // 合法：结果为 u64，值为 8
 
 == 赋值 <sec-assignment>
 
-赋值 `=` 是右结合表达式，求值结果为写入左侧目标后的值。`a = b = c` 解析为 `a = (b = c)`：先确定 `a` 的存储位置，再求右侧子赋值（先确定 `b` 的存储位置，再求 `c`，写入 `b` 后将所得值写入 `a`）。
+复合赋值 `op=` 支持算术 `+=`、`-=`、`*=`、`/=`、`%=`，按位 `&=`、`|=`、`^=` 及移位 `<<=`、`>>=`，与普通赋值一样构成语句，不参与表达式的优先级与结合性。先求左侧目标存储位置并读取旧值，再求右侧值，按对应二元运算计算并写回原位置；左侧与右侧各求值一次，写回后不产生结果值。即使右侧通过别名修改目标，运算仍使用求右侧之前取得的旧值。运算与写回均须满足原有类型、字面量定型及数值运算规则，不引入隐式类型转换、指针算术或新的运算符重载。复合赋值不属于常量表达式。
 
-赋值左侧必须是 @sec-places-values 定义的可写存储位置（变量标识符 `id`、指针解引用 `expr.*`、指针下标 `ptr_expr[i]`，或以存储位置为基底的数组下标 `place[i]` 与可访问字段 `place.field`）；任何右值作为赋值目标均为编译错误。因此，括号包裹变量或对象后（如 `(a)`）不能赋值，以其为基底的 `(arr)[i]` 和 `(obj).field` 也不可写；但括号指针的解引用 `(p).*` 与下标 `(p)[i]` 仍为合法可写存储位置。字符串字节 `s[i]` 与联合读取 `.as()` 均产生右值，不可赋值。
+例如 `get_counter().*.value += delta()` 只调用一次 `get_counter`，先读取该字段的旧值，再调用一次 `delta`，最后写回同一字段。不能将它按源码替换为两次出现 `get_counter()` 的普通赋值。
+
+普通赋值与复合赋值均为语句，不是表达式，不产生值。因此不能出现在条件、实参、返回值、打印操作数、变量初始化式或其他赋值的操作数中；`a = b = 1`、`a = (b = 1)`、`print a = 4`、`f(a = 1)` 和 `return a += 1` 均为编译错误。普通赋值先确定左侧目标位置，再求右侧值并写入。变量声明和类字段初始化中的 `=` 是初始化分隔符，不是赋值表达式。
+
+赋值左侧必须是 @sec-places-values 定义的可写存储位置（变量标识符 `id`、方法接收者 `self`、指针解引用 `expr.*`、指针下标 `ptr_expr[i]`，或以存储位置为基底的数组下标 `place[i]` 与可访问字段 `place.field`，以及等价的 `ptr_expr->field`）；任何右值作为赋值目标均为编译错误。因此，括号包裹变量或对象后（如 `(a)`）不能赋值，以其为基底的 `(arr)[i]` 和 `(obj).field` 也不可写；但括号指针的解引用 `(p).*` 与下标 `(p)[i]` 仍为合法可写存储位置。字符串字节 `s[i]` 与联合读取 `.as()` 均产生右值，不可赋值。
 
 ```cy
 i32 a = 0;
 i32 b = 0;
 *i32 p = &a;
-a = b = 3;
-print a = 4; // 赋值表达式的结果为写入 a 的 4
+a = 3;
+b = 3;
+a = 4;
+print a;    // 赋值不产生值，读取与打印另写
 (p).* = 5;   // 合法：括号指针表达式解引用仍是可写存储位置
 p[0] = 6;    // 合法：指针下标是可写存储位置
 (a) = 7;     // 错误：括号表达式产生右值
@@ -1104,9 +1125,9 @@ report: if (true) {
 
 == C 式 `for` 循环 <sec-for>
 
-`for` 省略条件表示条件恒为 `true`。初始化仅在进入循环时执行一次；其中声明的变量按 @sec-names-scopes 解析初始化式，初始化完成后对该 `for` 的条件、步进和主体可见，离开 `for` 后不可见。
+`for` 的初始化部分允许变量声明、赋值或表达式，步进部分允许赋值或表达式，两处均不自行附带分号；条件部分只允许表达式。赋值出现在这两个位置不产生值，表达式的结果则被丢弃。`for` 省略条件表示条件恒为 `true`。初始化仅在进入循环时执行一次；其中声明的变量按 @sec-names-scopes 解析初始化式，初始化完成后对该 `for` 的条件、步进和主体可见，离开 `for` 后不可见。
 
-单轮迭代按“条件检查 → 主体 → 步进 → 下一次条件检查”顺序执行。主体正常结束或执行以该 `for` 为目标的 `continue` 时，继续执行步进表达式；执行以该 `for` 为目标的 `break` 时直接跳出循环，不执行步进（对 `while` 执行 `continue` 则直接回到条件检查）。
+单轮迭代按“条件检查 → 主体 → 步进 → 下一次条件检查”顺序执行。主体正常结束或执行以该 `for` 为目标的 `continue` 时，继续执行步进部分；执行以该 `for` 为目标的 `break` 时直接跳出循环，不执行步进（对 `while` 执行 `continue` 则直接回到条件检查）。
 
 *完整示例：*下列程序最终打印整数 `3`（具体文本格式遵循实现规定）。
 
@@ -1293,9 +1314,9 @@ class Closed {}
 
 类字段、方法与 `init` 默认仅在声明所属模块内可见，前置 `export` 后允许跨模块访问；语言不设 `private`、`protected` 或 `public`。类名与成员的导出相互独立：`export class` 不自动导出其成员，成员标记 `export` 也不自动导出所属类。
 
-模块是成员访问控制的唯一边界：同一模块任意源文件中的普通函数、其他类及外部 `impl` 均可访问未导出成员；跨模块进行字段读写、字段取地址、方法调用、方法取函数指针、`init`／`super` 调用或声明继承字段 `as` 约束时，若目标成员未导出则为编译错误。继承但未重写的成员保留原声明所属模块与导出属性，跨模块子类不因继承获得父类未导出成员的访问权。可见性纯属编译期检查，不影响内存布局、尺寸、父类前缀或按值复制。
+模块是成员访问控制的唯一边界：同一模块任意源文件中的普通函数、其他类及外部 `impl` 均可访问未导出成员；跨模块进行字段读写、字段取地址、方法调用、方法取函数指针、`init`／`super` 调用时，若目标成员未导出则为编译错误。继承但未重写的成员保留原声明所属模块与导出属性，跨模块子类不因继承获得父类未导出成员的访问权。可见性纯属编译期检查，不影响内存布局、尺寸、父类前缀或按值复制。
 
-字段与方法共用类的成员名字空间（与 @sec-names-scopes 普通声明名字空间规则一致）：同一类中字段之间、字段与方法之间（含继承成员及同模块外部 `impl` 方法）均不得重名；子类不得以字段遮蔽继承方法或以方法遮蔽继承字段（合法方法重写见 @sec-method-binding；`field as T;` 仅约束已有继承字段，不声明新成员）。
+字段与方法共用类的成员名字空间（与 @sec-names-scopes 普通声明名字空间规则一致）：同一类中字段之间、字段与方法之间（含继承成员及同模块外部 `impl` 方法）均不得重名；子类不得以字段遮蔽继承方法或以方法遮蔽继承字段（合法方法重写见 @sec-method-binding）。子类不得重新声明同名继承字段，仅可新增不同名字段。
 
 `init` 的返回类型必须是当前类。类字段不能按值直接嵌套类对象，须使用类指针（如 `*Node`）。
 
@@ -1308,7 +1329,7 @@ export class Buffer {
     u64 length;
 
     export func init(*u8 data, u64 length) -> Buffer {
-        return { data: data, length: length };
+        return Buffer { .data = data, .length = length };
     }
 }
 ```
@@ -1317,7 +1338,7 @@ export class Buffer {
 // queries.cy
 module buffers;
 
-export impl Buffer.size(Buffer self) -> u64 {
+export impl Buffer.size(self) -> u64 {
     return self.length; // 同模块的外部 impl 可访问未导出字段
 }
 
@@ -1342,56 +1363,9 @@ func inspect(Buffer value) -> void {
 
 根类的自身字段先按字段对齐字节数从大到小排列，对齐要求相同的字段再按字段名 ASCII 字典序排列，并执行目标平台所需的对齐与填充，构成固定尺寸的内存块（本规范以记号 `sizeof(Parent)` 指代父类完整块字节数，不新增同名语言运算符）。
 
-子类 `Child extends Parent` 将直接父类 `Parent` 的完整内存块原样固定在起始偏移 `0` 处，`Child` 新增字段按同一规范化排序规则排列在整个 `Parent` 内存块之后；多层继承逐层递推。通过 `field as T;` 声明访问约束的继承字段并非新增字段，仍原地占用父类前缀中的既有槽位。
+子类 `Child extends Parent` 将直接父类 `Parent` 的完整内存块原样固定在起始偏移 `0` 处，`Child` 新增字段按同一规范化排序规则排列在整个 `Parent` 内存块之后；多层继承逐层递推。
 
 因此，任意 `Child` 实例的起始内存前缀均为布局完全合法的 `Parent` 实例：按值转换 `child.to(Parent)` 直接截取复制前 `sizeof(Parent)` 字节，指针转换 `(&child).to(*Parent)` 零成本复用原地址。类对象不含隐式 vptr、对象头或生命周期元数据。
-
-== 继承字段的 `as` 访问约束 <sec-field-as>
-
-子类可在自身 `class` 定义块内书写 `field as TypeExpr;`，为当前位置可访问的已有继承字段声明编译期访问约束。约束保留原字段的所属模块与导出属性，不改变该字段的原始静态类型、槽位尺寸、对齐、偏移或联合标签编码，也不产生窄联合类型或子类型转换；禁止用普通 `TypeExpr field;` 重新声明同名继承字段，禁止在同一类中对同一字段重复声明 `as` 约束，禁止在外部 `impl` 中追加或修改约束，也禁止为 `FieldAccessDecl` 附加 `export` 或借此公开未导出字段。
-
-约束类型的值域必须是原字段类型（及祖先已声明约束）值域的子集，后代类只能维持或进一步收紧继承约束，不得扩大允许范围：例如可将 `string`、`i32` 字段分别约束为字面量类型 `"user"`、`200`，将 `T | null` 约束为 `T`，或将联合约束为其成员或成员子集。
-
-```cy
-class Entity {
-    string kind;
-    i32 code;
-    i32 | null value;
-}
-
-class User extends Entity {
-    kind as "user";
-    code as 200;
-    value as i32;
-}
-```
-
-访问约束依据字段访问表达式基底的编译期静态类生效：
-
-- *写入与构造：*经子类直接写入字段或在子类中构造实例时，写入值须同时满足原始字段类型与子类访问约束；底层仍按原始表示存储（联合写入维护原始宽联合标签并执行 @sec-union-read 尾部清零），不插入运行期检查。
-- *读取与复制：*普通字段读取 `c.field` 与按值复制仍产生原始字段类型的值（字面量约束不将字段读取折叠为字面量常量）；联合字段读取具体成员仍须显式写 `.as(T)`（即使约束仅剩单一成员），且经子类直接调用 `.as(T)` 时 `T` 必须是原始联合成员并落在约束允许范围内（不能把子集联合本身作为 `.as()` 目标）。`typeof` 仍读取真实运行期标签。
-- *取地址与别名：*对存储位置上的可访问字段，`&c.field` 取得指向原始字段类型的普通指针，不携带子类访问约束。若经父类视图或原始字段指针向槽位写入了约束之外的其他成员，随后再经子类执行符合约束的 `.as(T)`，仍按 @sec-union-read 直接按字节解释槽位内容，无运行期匹配检查且不构成未定义行为；编译器不得依据访问约束假设槽内不可能存在其他成员。
-
-```cy
-class Parent {
-    i32 | f32 | string value;
-}
-class Child extends Parent {
-    value as (i32 | f32);
-}
-
-// c 是已初始化的 Child 实例。
-c.value = 3.to(i32);                // 合法：写入原始宽联合并维护标签
-string message = "hello";
-c.value = message;                  // 错误：违反 Child 的访问约束
-i32 n = c.value.as(i32);            // 合法：显式读取，无运行期匹配检查
-c.value.as(string);                 // 错误：超出 Child 允许的读取范围
-i32 | f32 small = c.value;          // 错误：原始字段静态类型仍是宽联合
-i32 | f32 | string copy = c.value;  // 合法：按原始字段类型复制
-*(i32 | f32 | string) p = &c.value; // 取地址得到指向原始宽联合的指针
-p.* = message;                      // 合法：普通指针不携带 Child 访问约束
-n = c.value.as(i32);                // 仍合法：按 i32 直接解释当前槽内字节
-```
 
 == 全模块绑定与方法归属 <sec-method-binding>
 
@@ -1399,12 +1373,16 @@ n = c.value.as(i32);                // 仍合法：按 i32 直接解释当前槽
 
 方法覆盖遵循唯一优先级规则：子类 `class` 块内定义的方法可覆盖父类方法（无论父类方法定义于父类 `class` 块内还是父类模块的外部 `impl`）。同一类的同级重复定义、用外部 `impl` 覆盖本类已有方法，或用子类外部 `impl` 覆盖继承方法，均为编译错误。
 
-方法不支持同名参数重载或多方法分派；不同类可各自声明同名方法。方法的接收者必须显式声明为首个参数（如 `Circle self`），`circle.area()` 对应按值传入接收者的调用；需要修改外部对象时仍通过显式指针表达。
+方法不支持同名参数重载或多方法分派；不同类可各自声明同名方法。方法的接收者必须显式写为首个参数 `self`，不附加类名或指针类型。类内方法由所在类确定接收者所属类，外部 `impl ClassName.method` 由 `ClassName` 确定；这属于特殊接收者语法，不对普通参数引入类型推断。`self` 是特殊接收者关键字，不是普通按值参数；它绑定调用者提供的实例存储位置。`self.field` 可直接读写原实例字段，无需先解引用。普通函数、`init` 及其他形参不能声明 `self`，也不能在方法内重声明或遮蔽它；`init` 内没有当前接收者。
+
+`self` 作为表达式表示声明类的存储位置：`&self` 得到该实例地址，`self = other` 按普通类赋值复制字段到当前实例，不更换接收者绑定；将 `self` 用于普通按值参数、变量初始化或返回时仍复制实例值。读取 `self.field` 用于普通值上下文仍取得字段值；直接写入该位置才修改原字段。
 
 调用表达式 `obj.f(args)` 先按 `obj` 的静态类解析成员 `f` 并检查可见性：
 
-- 若 `f` 为方法，自动将 `obj` 作为首参数传入，括号内仅填写接收者之后的其余实参；
+- 若 `f` 为方法，先求一次 `obj` 的存储位置，将其地址作为特殊接收者传入，然后从左到右求括号内的其余实参；不为接收者复制类值。继承方法取得同址的声明类前缀；
 - 若 `f` 为函数指针类型的字段，则按普通函数指针调用，仅传入括号内显式列出的实参，不自动传入 `obj`。
+
+若方法点调用的接收者为类右值，例如 `Counter.init().read()`，先将该右值物化为临时实例，再绑定其地址；不产生隐式堆分配。临时实例存活至包含该调用的完整表达式结束，其中赋值语句内产生的临时实例存活到整个赋值完成后；其他完整表达式包括独立表达式语句、变量初始化式、`return`／`throw`／`print` 的操作数，以及条件或循环头中分别执行的条件式、初始化式和步进式；嵌套调用的实参本身不提前结束外层完整表达式的临时实例寿命。取得临时实例的 `&self` 不延长其寿命，程序不得在临时实例失效后解引用保留的地址。此规则不放宽普通右值的显式取地址限制。括号表达式沿用右值规则，故 `(obj).m()` 操作物化的副本；直接 `obj.m()` 或 `ptr->m()` 才绑定已有实例位置。
 
 由于字段与方法禁止同名（@sec-class-decl），上述两种情形互不歧义。
 
@@ -1413,7 +1391,7 @@ class Circle {
     f64 radius;
 }
 
-impl Circle.area(Circle self) -> f64 {
+impl Circle.area(self) -> f64 {
     return 3.141592653589793 * self.radius * self.radius;
 }
 ```
@@ -1427,7 +1405,7 @@ i32 result = callback.run(3); // 字段函数指针调用，仅传入 3
 
 class Conflict {
     *func(i32) -> i32 run;
-    func run(Conflict self, i32 x) -> i32 { return x; }
+    func run(self, i32 x) -> i32 { return x; }
 } // 错误：字段与方法同名
 ```
 
@@ -1437,23 +1415,23 @@ class Conflict {
 
 子类在具有当前接收者 `self` 的自身方法（含同模块合法外部 `impl` 方法）内部，可通过 `super.method(args)` 静态调用直接父类上可用且在当前位置可访问的方法（跨模块继承时目标父类方法须已 `export`）。
 
-求值 `super.method(args)` 时，先按 @sec-class-layout 的前缀复制规则从当前接收者提取 `Parent` 子对象作为首参数，再按 @sec-eval-order 从左到右求值括号内的其余实参，静态绑定至直接父类实现（`super.init` 另循 @sec-class-init 规则，不自动传入接收者）。
+求值 `super.method(args)` 时，先按 @sec-class-layout 从当前 `self` 取得同址的父类前缀地址作为接收者，不复制父类值，再按 @sec-eval-order 从左到右求值括号内的其余实参，静态绑定至直接父类实现（`super.init` 另循 @sec-class-init 规则，不自动传入接收者）。
 
 ```cy
 class Parent {
-    func score(Parent self) -> i32 { return 10; }
+    func score(self) -> i32 { return 10; }
 }
 class Child extends Parent {
-    func score(Child self) -> i32 {
+    func score(self) -> i32 {
         return super.score() + 1; // 自动传入父类前缀，结果为 11
     }
 }
 ```
 
-对可访问的类方法取函数指针统一写作 `&ClassName.method`，所得静态类型为以显式接收者为首参数的普通函数指针 `*func(ClassName, ...) -> ReturnType`（裸写 `ClassName.method` 或对实例方法访问取地址 `&obj.method` 均为编译错误）：
+对可访问的类方法取函数指针统一写作 `&ClassName.method`，所得静态类型为以方法声明类指针为首参数的普通函数指针 `*func(*DeclaringClass, ...) -> ReturnType`；调用该指针须显式提供实例地址。若 `Child` 沿用 `Parent.m`，`&Child.m` 与 `&Parent.m` 具有相同签名及目标实现，首参为 `*Parent`，调用者须显式转换子类指针；若 `Child` 重写了方法，则 `&Child.m` 首参为 `*Child`（裸写 `ClassName.method` 或对实例方法访问取地址 `&obj.method` 均为编译错误）：
 
 ```cy
-*func(Circle) -> f64 area_fn = &Circle.area;
+*func(*Circle) -> f64 area_fn = &Circle.area;
 ```
 
 == 显式 `init` 与类内部构造 <sec-class-init>
@@ -1469,7 +1447,7 @@ class Client {
     i32 retries;
 
     func init(i32 port, i32 timeout = 30, i32 retries = 3) -> Client {
-        return { port: port, timeout: timeout, retries: retries };
+        return Client { .port = port, .timeout = timeout, .retries = retries };
     }
 }
 ```
@@ -1483,12 +1461,12 @@ Client.init(8080, , 5);              // 错误：不能跳过中间参数
 Client.init(8080, 60, 5, 1);         // 错误：实参过多
 ```
 
-以对象字面量 `{ ... }` 直接构造类实例，仅允许出现在该类自身的方法（含同模块外部 `impl`）与 `init` 内部、且期望类型为当前类的位置（该作用域限制仅针对类实例构造，`typedef` 结构对象字面量遵循 @sec-struct-objects）。若当前类（含全部继承字段）确实没有任何字段，则在上述允许位置可用 `{}` 进行全字段显式构造；无字段类仍不自动生成 `init`，变量声明也不得省略初始化式。
+以 `ClassName { .field = expr, ... }` 直接构造类实例，仅允许出现在该类自身的方法（含同模块外部 `impl`）与 `init` 内部，构造表达式显式指定的类必须是当前类（该作用域限制仅针对类实例构造，`typedef` 结构对象字面量遵循 @sec-struct-objects）。类构造表达式不调用 `init`，字段初始化从左到右求值，并须完整满足当前类的字段要求；裸写 `{ ... }` 仅作为结构对象字面量，不能用于构造类。若当前类（含全部继承字段）确实没有任何字段，则在上述允许位置可用 `ClassName {}` 进行全字段显式构造；无字段类仍不自动生成 `init`，变量声明也不得省略初始化式。
 
 ```cy
 class Token {
     func init() -> Token {
-        return {};
+        return Token {};
     }
 }
 func use_token() -> void {
@@ -1498,15 +1476,15 @@ func use_token() -> void {
 
 子类 `Child.init` 构造 `Child` 实例仅允许以下两种形式（根类 `init` 仅使用全字段直接构造，`super.init` 仅允许出现在子类 `init` 内部）：
 
-+ *委托直接父类 `init`：*使用 `super.init(...) { ... }` 构造 `Child` 实例：
++ *委托直接父类 `init`：*使用 `super.init(...) { .field = expr, ... }` 构造 `Child` 实例：
 
   ```cy
-  return super.init(id) { kind: "user", child_field: val };
+  return super.init(id) { .kind = "user", .child_field = val };
   ```
 
-  求值时先调用直接父类的 `init` 填充 `Parent` 内存前缀，再按从左到右顺序计算 `{ ... }` 中的字段初始化式以填充或覆写字段。当前子类新增的全部字段，以及在当前子类中通过 `as` 声明访问约束的全部继承字段，均必须在 `{ ... }` 中显式赋值（以覆盖父类可能写入的宽泛值），遗漏任一项均为编译错误；其他在当前位置可访问的继承字段可按需覆写。所有字段值须同时满足原始字段类型与当前子类适用的访问约束；父类未导出的跨模块字段由父类 `init` 负责初始化，不向子类开放。
+  求值时先调用直接父类的 `init` 填充 `Parent` 内存前缀，再按从左到右顺序计算 `{ ... }` 中的字段初始化式以填充或覆写字段。当前子类新增的全部字段均必须在 `{ ... }` 中显式赋值，遗漏任一项均为编译错误；在当前位置可访问的继承字段可按需覆写。所有字段值须符合字段的声明类型；父类未导出的跨模块字段由父类 `init` 负责初始化，不向子类开放。
 
-+ *全字段直接构造：*不调用 `super.init`，直接使用 `{ ... }` 显式给出全部继承字段与子类新增字段的初始值。字面量中列出的每个字段均须在当前位置可访问，字段值须满足原始字段类型与当前子类适用的访问约束，遗漏、多出或重复字段均为编译错误；若存在跨模块不可访问的继承字段，则不能采用全字段直接构造，须改用可访问的父类 `init` 委托构造。
++ *全字段直接构造：*不调用 `super.init`，直接使用 `Child { .field = expr, ... }` 显式给出全部继承字段与子类新增字段的初始值。字面量中列出的每个字段均须在当前位置可访问，字段值须符合字段的声明类型，遗漏、多出或重复字段均为编译错误；若存在跨模块不可访问的继承字段，则不能采用全字段直接构造，须改用可访问的父类 `init` 委托构造。
 
 = 异常与资源生命周期 <ch-exceptions>
 
@@ -1580,24 +1558,24 @@ arena_deinit(&arena);
   [D08], [将定长数组隐式退化为指针；通过 `string` 视图写入字节。@sec-arrays、@sec-string-value。],
   [D09], [对字符串使用大小比较或拼接运算符、隐式字符串转换或相邻字符串字面量拼接。@sec-grammar-string、@sec-string-compare。],
   [D10], [不被允许的隐式类型转换（含已定型数值间转换、子类实例到父类实例转换；合法联合构造不在此列）；用 `==` 或 `!=` 直接比较静态类型不同的指针。@sec-literal-typing、@sec-pointers、@sec-ops。],
-  [D11], [未定型数值字面量超出目标类型表示范围；赋值目标不是可写存储位置，或一元 `&` 作用于不允许的操作数；`ConstExpr` 含函数调用、解引用、赋值或运行期内存读取；整数 `/` 或 `%` 的右操作数为编译期常量 `0`，或编译期常量算术溢出。@sec-literal-typing、@sec-constexpr、@sec-pointers、@ch-expr[§]。],
+  [D11], [未定型数值字面量超出目标类型表示范围；在表达式位置使用赋值，或赋值目标不是可写存储位置，或一元 `&` 作用于不允许的操作数；`ConstExpr` 含函数调用、解引用、赋值或运行期内存读取；整数 `/` 或 `%` 的右操作数为编译期常量 `0`，或编译期常量算术溢出。@sec-literal-typing、@sec-constexpr、@sec-pointers、@ch-expr[§]。],
   [D12], [`if`、`while`、`for` 条件不是 `bool`；变量声明或 `typedef` 未加块花括号直接作为分支／循环主体；`for` 初始化中使用 `typedef`。@sec-grammar-blocks、@sec-stmt-conditions。],
   [D13], [语句标签未附着于块、`if` 或循环，或标签后紧跟分号悬空；内外嵌套结构使用同名标签。@sec-grammar-blocks、@sec-labeled-stmt。],
   [D14], [无标签 `break` 或 `continue` 位于循环外；具名跳转目标不包围当前位置或不在同一函数内。@sec-labeled-stmt。],
   [D15], [`continue` 指向具名块或具名 `if`；`for` 头部缺少两个必需分号。@sec-grammar-blocks、@sec-labeled-stmt、@sec-for。],
   [D16], [模块顶层出现执行语句；模块级变量缺少初值、初值不是 `ConstExpr`、初值依赖成环或直接声明为类对象类型；`import` 书写文件系统路径。@sec-grammar-source、@sec-constexpr、@ch-modules[§]。],
-  [D17], [定义局部函数、匿名函数、闭包或同名重载函数，或省略参数／返回类型；可执行程序入口 `main` 签名不符；以裸函数名或裸方法名代替 `&f`／`&ClassName.method` 函数指针。@sec-grammar-declarations、@sec-grammar-source、@sec-main-entry、@sec-func-decl、@sec-dispatch-super。],
+  [D17], [定义局部函数、匿名函数、闭包或同名重载函数，或省略参数／返回类型；可执行程序入口 `main` 签名不符；方法接收者缺失、为 `self` 附加类型或 `self` 出现在允许作用域之外；以裸函数名或裸方法名代替 `&f`／`&ClassName.method` 函数指针。@sec-grammar-declarations、@sec-grammar-source、@sec-main-entry、@sec-func-decl、@sec-dispatch-super。],
   [D18], [`void` 函数返回表达式值；非 `void` 函数执行无值 `return;`、返回值类型不符，或经保守控制流检查仍可能正常落到函数末尾。@sec-return。],
   [D19], [跨模块编写外部 `impl`；同一方法同级重复定义；用外部 `impl` 覆盖本类已有方法，或用子类外部 `impl` 覆盖继承方法。@sec-method-binding。],
-  [D20], [类继承成环；字段之间或字段与方法重名（含继承成员与外部 `impl`）；同一类同名方法重载；子类重声明继承字段；`as` 约束指向非继承字段、同级重复、超出原字段／祖先约束值域、附加 `export` 或写在类定义块外；经子类直接写入字段或调用 `.as()` 违反访问约束。@sec-grammar-declarations、@ch-classes[§]。],
+  [D20], [类继承成环；字段之间或字段与方法重名（含继承成员与外部 `impl`）；同一类同名方法重载；子类重声明继承字段。@sec-grammar-declarations、@ch-classes[§]。],
   [D21], [递归下降解析超出配置的语法嵌套深度上限。@sec-frontend-diag。],
-  [D22], [`typedef` 结构对象无字段或字段重名；结构对象字面量遗漏、多出、重复字段或字段类型不匹配；在类自身方法（含同模块外部 `impl`）及 `init` 之外使用 `{ ... }` 构造该类实例；类全字段构造遗漏／多出字段，或 `super.init(...) { ... }` 遗漏子类新增字段／当前子类声明 `as` 约束的继承字段。@sec-grammar-expressions、@sec-struct-objects、@sec-class-init。],
+  [D22], [`typedef` 结构对象无字段或字段重名；结构对象字面量遗漏、多出、重复字段或字段类型不匹配；在类自身方法（含同模块外部 `impl`）及 `init` 之外使用类构造表达式构造该类实例；类全字段构造遗漏／多出字段，或 `super.init(...) { .field = expr, ... }` 遗漏子类新增字段。@sec-grammar-expressions、@sec-struct-objects、@sec-class-init。],
   [D23], [对定长数组、联合、`typedef` 结构对象或 `class` 对象直接执行 `print`。@sec-print。],
   [D24], [`throw` 表达式或 `catch` 接收类型的静态尺寸超过目标平台固定异常槽容量；直接抛出或捕获类对象。@sec-try-catch、@sec-catch-match。],
   [D25], [`.to()` 的目标超出数值、指针或子类到父类的允许转换范围；`super.method(...)` 不在具有当前接收者的子类方法中，或目标方法在直接父类不可用；`super.init(...)` 出现在子类 `init` 之外。@sec-conversions、@sec-dispatch-super、@sec-class-init。],
   [D26], [`init` 返回类型不是当前类或存在同名重载；非 `init` 参数声明默认值，或默认值不是符合参数类型的 `ConstExpr`；默认参数之后出现必填参数；`init` 调用缺少必填参数、实参过多或跳过中间参数。@sec-func-decl、@sec-class-init。],
   [D27], [完整源文件缺少开头 `module` 声明；同一构建中模块存在冲突提供者；跨模块导入未导出声明；将 `export` 用于允许的模块级声明、类字段、方法、`init` 和外部 `impl` 之外。@sec-grammar-source、@sec-module-imports、@sec-class-decl。],
-  [D28], [跨模块访问未导出的类成员（含字段读写、字段取地址、方法调用、方法取函数指针、`init`／`super` 调用、对未导出继承字段声明 `as` 约束，以及类构造时显式命名不可访问的继承字段）。@ch-classes[§]。],
+  [D28], [跨模块访问未导出的类成员（含字段读写、字段取地址、方法调用、方法取函数指针、`init`／`super` 调用，以及类构造时显式命名不可访问的继承字段）。@ch-classes[§]。],
   [D29], [`typedef` 构成纯别名环，或结构对象通过未经过显式指针的字段路径按值包含自身。@sec-struct-objects。],
   [D30], [内建运算的操作数不符合类型约束（移位两侧为不同内建整数类型本身合法）。@sec-ops。],
   [D31], [数值字面量的进制前缀或指数不完整，或包含对应进制不允许的数字（如 `0x`、`0b102`、`1e+`）。@sec-lex-tokens。],

@@ -1,11 +1,11 @@
 module examples.invalid.class_identity;
 
 class Ready {
-    func init() -> Ready { return {}; }
+    func init() -> Ready { return Ready {}; }
 }
 
 class Closed {
-    func init() -> Closed { return {}; }
+    func init() -> Closed { return Closed {}; }
 }
 
 func main() -> void {

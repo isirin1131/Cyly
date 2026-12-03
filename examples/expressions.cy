@@ -16,10 +16,12 @@ func main() -> void {
     print 1 + 2 * 3; // 7
     i32 a = 0;
     i32 b = 0;
-    a = b = 3;
+    a = 3;
+    b = 3;
     print a; // 3
     print b; // 3
-    print a = 4; // 4：赋值本身也是表达式
+    a = 4;
+    print a; // 4：赋值与读取分开
 
     i32 state = 0;
     observe(state, advance(&state)); // 依次打印 0、1；首参数已取值
@@ -35,7 +37,7 @@ func main() -> void {
 
     [2]i32 slots = [0; 2];
     i32 index = 0;
-    slots[index] = index = 1; // 先确定左侧 slots[0]，再计算右侧
+    slots[index] = advance(&index); // 先确定左侧 slots[0]，再调用函数修改 index
     print slots[0]; // 1
     print slots[1]; // 0
     *i32 pointer = &a;

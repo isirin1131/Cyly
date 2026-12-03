@@ -8,10 +8,8 @@ class Root {
 }
 
 class Leaf extends Root {
-    bits as u8;
-
     func init() -> Leaf {
-        return { bits: 0.to(u8) };
+        return Leaf { .bits = 0.to(u8) };
     }
 }
 

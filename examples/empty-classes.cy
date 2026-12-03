@@ -2,26 +2,26 @@ module examples.empty_classes;
 
 class Ready {
     func init() -> Ready {
-        return {}; // 无字段类仍须显式构造
+        return Ready {}; // 无字段类仍须显式构造
     }
 }
 
 class Closed {
     func init() -> Closed {
-        return {};
+        return Closed {};
     }
 }
 
 class Marker {} // 空类体合法，不自动生成 init
 
 // 外部 impl 属于 Marker 自身方法，允许构造当前类。
-impl Marker.copy(Marker self) -> Marker {
-    return {};
+impl Marker.copy(self) -> Marker {
+    return Marker {};
 }
 
 class Marked extends Marker {
     func init() -> Marked {
-        return {}; // 包括继承字段在内都没有字段
+        return Marked {}; // 包括继承字段在内都没有字段
     }
 }
 
