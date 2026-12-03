@@ -8,6 +8,7 @@
 | [constant-evaluation.cy](constant-evaluation.cy) | 常量求值读取变量、常量依赖成环 | §3.3、§9.2，D04、D05、D11、D16 |
 | [constant-storage.cy](constant-storage.cy) | 对常量及其字段或元素写入、取地址 | §3.3、§3.6，D11 |
 | [implicit-conversion.cy](implicit-conversion.cy) | 已定型 i32 不隐式转为 i64 | §3.2、§7.2，D10 |
+| [value-equality.cy](value-equality.cy) | 类型名或类值参与比较、结构或数组类型不同、复合值含不可比较成员组合 | 值相等比较，D30 |
 | [union-literal.cy](union-literal.cy) | 联合没有字面量类型 1，不回退为 i32 | §4.4，D33 |
 | [parenthesized-place.cy](parenthesized-place.cy) | 括号表达式不能作赋值目标 | §3.6、§7.3，D11 |
 | [recursive-value.cy](recursive-value.cy) | 结构字段按值递归，未经过指针 | §3.4，D29 |

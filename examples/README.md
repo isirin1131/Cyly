@@ -21,6 +21,7 @@
 | [numbers.cy](numbers.cy) | 字面量定型、显式转换、位运算、回绕、浮点边界 | 3、7 |
 | [scopes.cy](scopes.cy) | 局部 typedef、遮蔽、初始化式绑定、for 作用域 | 3、8 |
 | [objects.cy](objects.cy) | 结构同一性、值复制、递归指针与浅复制 | 3、5 |
+| [value-equality.cy](value-equality.cy) | 值与类型测试、联合当前值、结构与数组相等、指针地址及求值顺序 | 3、4、7 |
 | [unions.cy](unions.cy) | 归一化、字面量成员、typeof、显式读取、可空指针 | 3、4 |
 | [singleton-reads.cy](singleton-reads.cy) | 单值成员读取、null、副作用、异常及嵌套单值字段 | 3、4 |
 | [union-storage.cy](union-storage.cy) | 跨成员读取、bool 字节解释、写入清零 | 4 |
