@@ -42,7 +42,7 @@ typst compile docs/language-spec.typ output/pdf/cyly-language-spec.pdf
 
 完整编译器尚未实现；仓库早期前端用于词法探索，规范示例尚未经过完整 Cyly 编译器验证。库容器先按具体类型实现，后续根据实际重复情况评估复用需求。
 
-数值系统重设计与跨平台一致性验证的暂定目标见 [2026-12-03 工作笔记](numeric-portability-2026-12-03.md)。
+语言边缘问题的取舍与责任边界见 [设计哲学记录](design-philosophy.md)。2026-12-05 已撤回全面跨平台逐位一致的预设目标；数值系统重设计及待评审方案见 [2026-12-03 工作笔记](numeric-portability-2026-12-03.md)。
 
 [examples/](../examples/README.md) 按当前规范提供完整单文件程序、多文件构建输入组合及独立的预期错误示例，索引列出对应章节与使用边界；这些示例不代表现有前端已支持相应能力。
 
