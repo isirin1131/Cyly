@@ -17,12 +17,12 @@ Cyly cares more about what a program actually does than about how many details i
 
 ## Current status
 
-The initial language design is complete, but a full compiler implementation has not begun. Early frontend code in the repository is exploratory rather than a usable language implementation.
+`alpha-0.9.0` establishes language specification 0.6 as the alpha implementation baseline. The next step is the [first frontend milestone](TODO.md#首个前端): lexical analysis, parsing, AST output, and error locations. A full compiler is not yet implemented; the existing frontend code is exploratory.
 
 The [language examples](examples/README.md) (documented in Chinese) cover syntax, types, control flow, functions, classes, modules, and exceptions, including programs spanning multiple files and examples that must be rejected. They have not been validated by a full compiler and cannot yet be executed by the current tools.
 
 ## Design document
 
-The [language specification draft](docs/language-spec.typ) (in Chinese) is the authoritative record of the language's syntax, semantics, and runtime rules. The earlier [design decisions](old/DESIGN_DECISIONS.md) (in Chinese) are archived for reference only; where they differ, the specification prevails.
+The [language specification](docs/language-spec.typ) (in Chinese) is the authoritative record of the language's syntax, semantics, and runtime rules. The earlier [design decisions](old/DESIGN_DECISIONS.md) (in Chinese) are archived for reference only; where they differ, the specification prevails.
 
 The specification covers source text, types and values, expressions, program organization, and implementation constraints, with grammar fragments, semantic rules, examples, and a diagnostic index. Run `make docs` with Typst and Chinese fonts installed to render the [PDF](output/pdf/cyly-language-spec.pdf). Font configuration, build instructions, and maintenance notes are in the [documentation guide](docs/README.md) (in Chinese).

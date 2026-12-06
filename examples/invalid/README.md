@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [chained-assignment.cy](chained-assignment.cy) | 赋值不能用于表达式或连续赋值 | 赋值规则，D11 |
 | [constant-evaluation.cy](constant-evaluation.cy) | 常量求值读取变量、常量依赖成环 | §3.3、§9.2，D04、D05、D11、D16 |
+| [numeric-constants.cy](numeric-constants.cy) | 浮点字面量越界、常量转换与移位无效、常量除余边界 | §3.2、§3.3、§7.2，D11 |
 | [constant-storage.cy](constant-storage.cy) | 对常量及其字段或元素写入、取地址 | §3.3、§3.6，D11 |
 | [implicit-conversion.cy](implicit-conversion.cy) | 已定型 i32 不隐式转为 i64 | §3.2、§7.2，D10 |
 | [value-equality.cy](value-equality.cy) | 类型名或类值参与比较、结构或数组类型不同、复合值含不可比较成员组合 | 值相等比较，D30 |
@@ -20,4 +21,4 @@
 | [unknown-escape.cy](unknown-escape.cy) | 字符串中存在未知转义 | §0.3、§2.3，D02 |
 | [incomplete-number.cy](incomplete-number.cy) | 二进制字面量含数字 2，不能拆 token 接受 | §2.2，D31 |
 
-章节号对应[规范草案 0.5](../../docs/language-spec.typ)。D 编号是规范诊断索引，实际编译器无需使用相同错误码或提示措辞。这里展示常见边界，不是完整的语言符合性测试集；部分错误属于名字解析或类型检查，不要求首个仅输出 AST 的前端里程碑完成这些检查。
+章节号对应[规范 0.6 · alpha](../../docs/language-spec.typ)。D 编号是规范诊断索引，实际编译器无需使用相同错误码或提示措辞。这里展示常见边界，不是完整的语言符合性测试集；部分错误属于名字解析或类型检查，不要求首个仅输出 AST 的前端里程碑完成这些检查。
