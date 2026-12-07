@@ -10,6 +10,9 @@
 //   4. 看不懂就报错，不悄悄修正（单独的 CR、非 ASCII 字符出现在代码中）。
 
 typedef struct {
+  const char* path;
+  const char* source;
+  Diag* diag;
   const char* start;
   const char* current;
   const char* lineStart;
@@ -18,7 +21,11 @@ typedef struct {
 
 static Scanner scanner;
 
-void initScanner(const char* source) {
+void initScanner(const char* path, const char* source, Diag* diag) {
+  CYLY_ASSERT(source != NULL);
+  scanner.path = path;
+  scanner.source = source;
+  scanner.diag = diag;
   // strncmp 遇到 '\0' 会停下，源码不足 3 字节时也安全。
   if (strncmp(source, "\xEF\xBB\xBF", 3) == 0) source += 3;
   scanner.start = source;
@@ -60,13 +67,19 @@ static Token makeToken(TokenType type) {
   token.length = (size_t)(scanner.current - scanner.start);
   token.line = scanner.line;
   token.column = (size_t)(scanner.start - scanner.lineStart) + 1;
-  token.error = NULL;
   return token;
 }
 
 static Token errorToken(const char* message) {
   Token token = makeToken(TOKEN_ERROR);
-  token.error = message;
+  DiagLoc loc = {
+      .path = scanner.path != NULL ? scanner.path : "<input>",
+      .source = scanner.source,
+      .line = token.line,
+      .column = token.column,
+      .length = token.length,
+  };
+  diagAt(scanner.diag, DIAG_ERROR, loc, "%s", message);
   return token;
 }
 
@@ -210,7 +223,9 @@ Token scanToken(void) {
   return errorToken("非法字符");
 }
 
-const char* decodeStringLiteral(const Token* token, char* out, size_t* outLength) {
+bool decodeStringLiteral(const Token* token, char* out, size_t* outLength) {
+  CYLY_ASSERT(token != NULL && out != NULL && outLength != NULL);
+  CYLY_ASSERT(token->start != NULL && token->length >= 2);
   // token 包含两侧引号，且 scanner 已保证不含直接换行。
   const char* p = token->start + 1;
   const char* end = token->start + token->length - 1;
@@ -223,6 +238,7 @@ const char* decodeStringLiteral(const Token* token, char* out, size_t* outLength
       out[n++] = c;
       continue;
     }
+    if (p >= end) return false;
     switch (*p++) {
       case 'n':  out[n++] = '\n'; break;
       case 'r':  out[n++] = '\r'; break;
@@ -230,9 +246,9 @@ const char* decodeStringLiteral(const Token* token, char* out, size_t* outLength
       case '0':  out[n++] = '\0'; break;
       case '\\': out[n++] = '\\'; break;
       case '"':  out[n++] = '"';  break;
-      default:   return "未知的转义序列";
+      default:   return false;
     }
   }
   *outLength = n;
-  return NULL;
+  return true;
 }

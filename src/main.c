@@ -5,27 +5,17 @@
 #include <windows.h>
 #endif
 
-#include "diag.h"
+#include "diag/diag.h"
 #include "scanner.h"
 #include "source.h"
 
 // 目前只是把 token 打印出来，方便调试 scanner。
 static void dumpTokens(Diag* diag, const char* path, const char* source) {
   size_t line = 0;
-  initScanner(source);
+  initScanner(path, source, diag);
   for (;;) {
     Token token = scanToken();
-    if (token.type == TOKEN_ERROR) {
-      DiagLoc loc = {
-          .path = path,
-          .source = source,
-          .line = token.line,
-          .column = token.column,
-          .length = token.length,
-      };
-      diagAt(diag, DIAG_ERROR, loc, "%s", token.error);
-      continue;
-    }
+    if (token.type == TOKEN_ERROR) continue;
     if (token.line != line) {
       printf("%4zu ", token.line);
       line = token.line;
@@ -54,24 +44,10 @@ int main(int argc, char* argv[]) {
 
   char* source = NULL;
   size_t length = 0;
-  SourceError error = readSource(argv[1], &source, &length);
-  switch (error.status) {
-    case SOURCE_OK:
-      break;
-    case SOURCE_HAS_NUL: {
-      DiagLoc loc = {.path = argv[1], .line = error.line, .column = error.column};
-      diagAt(&diag, DIAG_ERROR, loc, "%s", error.message);
-      return EXIT_SOURCE;
-    }
-    case SOURCE_RESOURCE_ERROR:
-      diagFile(&diag, DIAG_ERROR, argv[1], 0, "%s", error.message);
-      return EXIT_RESOURCE;
-    case SOURCE_IO_ERROR:
-      diagFile(&diag, DIAG_ERROR, argv[1], error.systemError, "%s", error.message);
-      return EXIT_IO;
-  }
+  ExitCode status = readSource(argv[1], &source, &length, &diag);
+  if (status != EXIT_OK) return status;
 
   dumpTokens(&diag, argv[1], source);
   free(source);
-  return diag.errorCount > 0 ? EXIT_SOURCE : EXIT_OK;
+  return diagHasErrors(&diag) ? EXIT_SOURCE : EXIT_OK;
 }

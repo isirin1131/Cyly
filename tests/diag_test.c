@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "diag.h"
+#include "diag/diag.h"
 
 static int failures = 0;
 
@@ -173,7 +173,75 @@ static void testColorOutput(void) {
   CHECK(fclose(out) == 0);
 }
 
-int main(void) {
+static void testNullDiagAndHasErrors(void) {
+  CHECK(!diagHasErrors(NULL));
+  diagReport(NULL, DIAG_ERROR, "ignored");
+  diagFile(NULL, DIAG_ERROR, "x.cy", EDOM, "ignored");
+  diagAt(NULL, DIAG_ERROR, (DiagLoc){"x.cy", "a", 1, 1, 1}, "ignored");
+
+  FILE* out = tmpfile();
+  if (out == NULL) { failures++; return; }
+  Diag diag;
+  diagInit(&diag, out);
+  CHECK(!diagHasErrors(&diag));
+  diagReport(&diag, DIAG_WARNING, "warn");
+  diagReport(&diag, DIAG_NOTE, "note");
+  CHECK(!diagHasErrors(&diag));
+  diagReport(&diag, DIAG_ERROR, "err");
+  CHECK(diagHasErrors(&diag));
+  CHECK(fclose(out) == 0);
+}
+
+static void testUtf8Snippets(void) {
+  FILE* out = tmpfile();
+  if (out == NULL) { failures++; return; }
+
+  Diag diag;
+  diagInit(&diag, out);
+
+  // 过长编码、UTF-16 代理项按非法字节转义；4 字节 emoji 按 2 列对齐。
+  const char* src = "\xC0\xAF\n\xED\xA0\x80\n\xF0\x9F\x98\x80@";
+  diagAt(&diag, DIAG_ERROR, (DiagLoc){"u.cy", src, 1, 2, 1}, "overlong");
+  diagAt(&diag, DIAG_ERROR, (DiagLoc){"u.cy", src, 2, 1, 3}, "surrogate");
+  diagAt(&diag, DIAG_ERROR, (DiagLoc){"u.cy", src, 3, 5, 1}, "emoji");
+
+  const char* expected =
+      "u.cy:1:2: error: overlong\n"
+      " 1 | <0xC0><0xAF>\n"
+      "   |       ^~~~~~\n"
+      "u.cy:2:1: error: surrogate\n"
+      " 2 | <0xED><0xA0><0x80>\n"
+      "   | ^~~~~~~~~~~~~~~~~~\n"
+      "u.cy:3:5: error: emoji\n"
+      " 3 | \xF0\x9F\x98\x80@\n"
+      "   |   ^\n";
+  checkOutput(out, expected);
+  CHECK(fclose(out) == 0);
+}
+
+int main(int argc, char* argv[]) {
+  if (argc == 2) {
+    if (strcmp(argv[1], "--fatal") == 0) {
+      fatalError(EXIT_USAGE, "致命参数错误 %d", 42);
+    }
+    if (strcmp(argv[1], "--oom") == 0) {
+      fatalOom();
+    }
+    if (strcmp(argv[1], "--ice") == 0) {
+      CYLY_ICE("坏状态 %s", "boom");
+    }
+    if (strcmp(argv[1], "--unreachable") == 0) {
+      CYLY_UNREACHABLE();
+    }
+    if (strcmp(argv[1], "--assert") == 0) {
+      int value = 0;
+      CYLY_ASSERT(value != 0);
+    }
+    return 2;
+  }
+
+  testUtf8Snippets();
+  testNullDiagAndHasErrors();
   testLevelsAndFileErrors();
   testSnippetsAndAlignment();
   testEdgeCasesAndGutter();
