@@ -17,7 +17,7 @@ Cyly cares more about what a program actually does than about how many details i
 
 ## Current status
 
-`alpha-0.9.0` establishes language specification 0.6 as the alpha implementation baseline. The next step is the [first frontend milestone](TODO.md#首个前端): lexical analysis, parsing, AST output, and error locations. A full compiler is not yet implemented; the existing frontend code is exploratory.
+`alpha-0.9.0` establishes language specification 0.6 as the alpha implementation baseline. Work follows the [implementation TODO](TODO.md#里程碑总览) toward a Stage-0 C23 frontend emitting deterministic textual `.ll` IR, aiming for a 3-stage self-hosted minimal-subset frontend by the end of alpha. A full compiler is not yet implemented; the repository currently contains only diagnostics, source loading, and an early lexer.
 
 The [language examples](examples/README.md) (documented in Chinese) cover syntax, types, control flow, functions, classes, modules, and exceptions, including programs spanning multiple files and examples that must be rejected. They have not been validated by a full compiler and cannot yet be executed by the current tools.
 

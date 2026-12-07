@@ -42,9 +42,9 @@ typst compile docs/language-spec.typ output/pdf/cyly-language-spec.pdf
 
 完整编译器尚未实现；仓库早期前端用于词法探索，规范示例尚未经过完整 Cyly 编译器验证。库容器先按具体类型实现，后续根据实际重复情况评估复用需求。
 
-[实现 TODO](../TODO.md#规范与前端的对应) 按源码与词法、语法与 AST、名字绑定、类型检查、常量求值及控制流检查列出对应规范章节，并区分首个解析里程碑、后续前端与代码生成任务。
+[实现 TODO](../TODO.md#规范与前端的对应) 按 M0～M4 列出 alpha 阶段的 Stage-0 C23 前端、确定性文本 `.ll` 输出、最小运行时原语与三阶段前端自举任务，以及 beta 阶段的完整规范补齐。
 
-[语言规范 0.6](language-spec.typ) 已于 2026-12-06 收拢为 alpha 实现基线，下一步直接进入上述首个前端里程碑。数值取舍见 [定稿记录](numeric-portability-2026-12-03.md)，设计原则见 [哲学记录](design-philosophy.md)。旧数值提案与全面通读清单不再阻塞实现；发现具体问题时就地修正规范。完整性工作及前端自举等里程碑放在 beta，跨平台一致性始终服从平台机器优势。
+[语言规范 0.6](language-spec.typ) 已于 2026-12-06 收拢为 alpha 实现基线；2026-12-07 确认将最小子集前端自举移至 alpha 收官里程碑，完整语言特性补齐留在 beta，跨平台一致性始终服从平台机器优势。数值取舍见 [定稿记录](numeric-portability-2026-12-03.md)，设计原则与路线决断见 [哲学记录](design-philosophy.md)。旧通读清单不再阻塞实现；发现具体问题时就地修正规范。
 
 [examples/](../examples/README.md) 按当前规范提供完整单文件程序、多文件构建输入组合及独立的预期错误示例，索引列出对应章节与使用边界；这些示例不代表现有前端已支持相应能力。
 
@@ -61,4 +61,4 @@ typst compile docs/language-spec.typ output/pdf/cyly-language-spec.pdf
 
 ## 历史材料
 
-[早期设计记录](../old/DESIGN_DECISIONS.md) 仅供追溯；函数、类、`impl` 和异常的早期示例位于 Git 提交 `261d213` 的 `examples/` 目录。历史记录、旧词法器和旧测试均不替代语言规范。
+[早期设计记录](../old/DESIGN_DECISIONS.md) 与[规范历史通读记录](spec-reading-log-2026-12-07.md)仅供追溯；函数、类、`impl` 和异常的早期示例位于 Git 提交 `261d213` 的 `examples/` 目录。历史记录、旧词法器和旧测试均不替代语言规范。
