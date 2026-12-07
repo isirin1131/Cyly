@@ -1,6 +1,8 @@
 #ifndef Cyly_scanner_h
 #define Cyly_scanner_h
 
+#include <stddef.h>
+
 typedef enum {
   // Single-character tokens.
   TOKEN_LEFT_PAREN,  // (
@@ -42,15 +44,17 @@ typedef enum {
   TOKEN_RETURN, // return
   TOKEN_VAR,    // var
 
-  TOKEN_ERROR, // 词法错误，无对应符号
+  TOKEN_ERROR, // 词法错误，词素保留发生错误的原文
   TOKEN_EOF    // 文件结束，无对应符号
 } TokenType;
 
 typedef struct {
   TokenType type;
-  const char* start; // 指向原始源码（未经任何改写）；TOKEN_ERROR 时指向错误信息
-  int length;
-  int line;
+  const char* start; // 始终指向原始源码（未经任何改写）。
+  size_t length;
+  size_t line;
+  size_t column;     // 从 1 开始的字节列；开头的 UTF-8 BOM 不计入列号。
+  const char* error; // TOKEN_ERROR 时的静态错误说明；其他 token 为 NULL。
 } Token;
 
 #ifdef __cplusplus
@@ -64,8 +68,8 @@ Token scanToken(void);
 
 // 把 TOKEN_STRING（含两侧引号）的转义序列解码为字符串的值。
 // out 至少需要 token->length 字节；成功返回 NULL 并写入 *outLength，
-// 失败返回错误信息。支持：\n \r \t \0 \\ \"
-const char* decodeStringLiteral(const Token* token, char* out, int* outLength);
+// 失败返回静态错误说明，*outLength 为 0。支持：\n \r \t \0 \\ \"
+const char* decodeStringLiteral(const Token* token, char* out, size_t* outLength);
 
 #ifdef __cplusplus
 }

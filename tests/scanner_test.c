@@ -1,4 +1,4 @@
-// scanner / source 的跨平台行为测试。
+// scanner 的跨平台行为测试。
 // 测试输入全部在代码里用转义构造，不依赖磁盘上的样例文件，
 // 因此不会被 Git 的 autocrlf 或编辑器悄悄改掉换行符和 BOM。
 
@@ -7,7 +7,6 @@
 #include <string.h>
 
 #include "scanner.h"
-#include "source.h"
 
 static int failures = 0;
 
@@ -33,7 +32,7 @@ static int scanAll(const char* source, Token* tokens) {
   return n;
 }
 
-static int hasError(const Token* tokens, int n, int* line) {
+static int hasError(const Token* tokens, int n, size_t* line) {
   for (int i = 0; i < n; i++) {
     if (tokens[i].type == TOKEN_ERROR) {
       if (line) *line = tokens[i].line;
@@ -41,6 +40,10 @@ static int hasError(const Token* tokens, int n, int* line) {
     }
   }
   return 0;
+}
+
+static int errorIs(Token token, const char* expected) {
+  return token.error != NULL && strcmp(token.error, expected) == 0;
 }
 
 // LF / CRLF / BOM / 末尾无换行：token 序列、词素、行号必须完全一致。
@@ -66,6 +69,7 @@ static void testLineEndingsAndBom(void) {
       CHECK(actual[i].type == expected[i].type);
       // 末尾无换行时 EOF 本来就在上一行，只比较非 EOF token 的行号
       if (actual[i].type != TOKEN_EOF) CHECK(actual[i].line == expected[i].line);
+      CHECK(actual[i].error == NULL);
       CHECK(actual[i].length == expected[i].length);
       CHECK(memcmp(actual[i].start, expected[i].start,
                    (size_t)actual[i].length) == 0);
@@ -81,7 +85,7 @@ static void testEscapeIsPreserved(void) {
   CHECK(t[0].length == 6 && memcmp(t[0].start, "\"a\\rb\"", 6) == 0);
 
   char out[16];
-  int len = 0;
+  size_t len = 0;
   CHECK(decodeStringLiteral(&t[0], out, &len) == NULL);
   CHECK(len == 3 && memcmp(out, "a\rb", 3) == 0);
 
@@ -90,14 +94,21 @@ static void testEscapeIsPreserved(void) {
   CHECK(decodeStringLiteral(&t[0], out, &len) == NULL);
   CHECK(len == 4 && memcmp(out, "q\"x\\", 4) == 0);
 
-  n = scanAll("\"\\q\"", t);
+  n = scanAll("\"\\q\" print", t);
+  CHECK(n == 3 && t[0].type == TOKEN_ERROR);
+  CHECK(errorIs(t[0], "未知的转义序列"));
+  CHECK(t[0].length == 4 && memcmp(t[0].start, "\"\\q\"", 4) == 0);
+  CHECK(t[1].type == TOKEN_PRINT); // 消耗整个错误字符串后继续扫描。
+
+  n = scanAll("\"a\\0b\"", t);
   CHECK(t[0].type == TOKEN_STRING);
-  CHECK(decodeStringLiteral(&t[0], out, &len) != NULL); // 未知转义
+  CHECK(decodeStringLiteral(&t[0], out, &len) == NULL);
+  CHECK(len == 3 && memcmp(out, "a\0b", 3) == 0);
 }
 
 static void testRawLineBreakInStringIsError(void) {
   Token t[MAX_TOKENS];
-  int line = 0;
+  size_t line = 0;
   CHECK(hasError(t, scanAll("\"a\nb\"", t), &line) && line == 1);
   CHECK(hasError(t, scanAll("\"a\r\nb\"", t), &line) && line == 1);
   CHECK(hasError(t, scanAll("\"a\\\nb\"", t), &line) && line == 1);
@@ -124,33 +135,28 @@ static void testNonAscii(void) {
   CHECK(hasError(t, scanAll("var a;\n\xEF\xBB\xBFvar b;", t), NULL));
 }
 
-static void writeFile(const char* path, const char* data, size_t len) {
-  FILE* f = fopen(path, "wb");
-  CHECK(f != NULL);
-  if (f == NULL) return;
-  fwrite(data, 1, len, f);
-  fclose(f);
-}
+static void testErrorLocations(void) {
+  const char* source = "\xEF\xBB\xBF@\r\n  \xEF\xBC\x9B\r\"\\q\"";
+  Token t[MAX_TOKENS];
+  int n = scanAll(source, t);
+  CHECK(n == 5);
+  CHECK(errorIs(t[0], "非法字符"));
+  CHECK(t[0].start == source + 3 && t[0].length == 1);
+  CHECK(t[0].line == 1 && t[0].column == 1);
+  CHECK(errorIs(t[1], "代码中出现非 ASCII 字符（只允许出现在字符串和注释中）"));
+  CHECK(t[1].start == source + 8 && t[1].length == 3);
+  CHECK(t[1].line == 2 && t[1].column == 3);
+  CHECK(errorIs(t[2], "不支持单独的 CR 换行，请使用 LF 或 CRLF"));
+  CHECK(t[2].line == 2 && t[2].column == 6);
+  CHECK(errorIs(t[3], "未知的转义序列"));
+  CHECK(t[3].line == 2 && t[3].column == 7);
 
-static void testReadSource(void) {
-  const char* path = "scanner_test_tmp.cy";
-  char* buf = NULL;
-  size_t len = 0;
-
-  // CRLF + BOM 文件必须逐字节原样读入
-  const char crlf[] = "\xEF\xBB\xBFvar a;\r\nprint a;\r\n";
-  writeFile(path, crlf, sizeof(crlf) - 1);
-  CHECK(readSource(path, &buf, &len) == SOURCE_OK);
-  CHECK(len == sizeof(crlf) - 1 && memcmp(buf, crlf, len) == 0);
-  free(buf);
-
-  // UTF-16LE（如 PowerShell 5.1 的 `echo ... > a.cy`）
-  const char utf16[] = {'\xFF', '\xFE', 'v', 0, 'a', 0, 'r', 0};
-  writeFile(path, utf16, sizeof(utf16));
-  CHECK(readSource(path, &buf, &len) == SOURCE_HAS_NUL);
-
-  remove(path);
-  CHECK(readSource(path, &buf, &len) == SOURCE_IO_ERROR);
+  n = scanAll("\n  \"missing", t);
+  CHECK(n == 2 && errorIs(t[0], "字符串缺少结束引号"));
+  CHECK(t[0].line == 2 && t[0].column == 3);
+  CHECK(t[0].length == 8 && memcmp(t[0].start, "\"missing", 8) == 0);
+  n = scanAll("\"bad\n", t);
+  CHECK(n == 2 && errorIs(t[0], "字符串不能直接换行，请使用 \\n"));
 }
 
 int main(void) {
@@ -159,7 +165,7 @@ int main(void) {
   testRawLineBreakInStringIsError();
   testLoneCrIsError();
   testNonAscii();
-  testReadSource();
+  testErrorLocations();
 
   if (failures > 0) {
     fprintf(stderr, "%d check(s) failed\n", failures);

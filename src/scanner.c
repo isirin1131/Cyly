@@ -12,7 +12,8 @@
 typedef struct {
   const char* start;
   const char* current;
-  int line;
+  const char* lineStart;
+  size_t line;
 } Scanner;
 
 static Scanner scanner;
@@ -22,6 +23,7 @@ void initScanner(const char* source) {
   if (strncmp(source, "\xEF\xBB\xBF", 3) == 0) source += 3;
   scanner.start = source;
   scanner.current = source;
+  scanner.lineStart = source;
   scanner.line = 1;
 }
 
@@ -55,17 +57,16 @@ static Token makeToken(TokenType type) {
   Token token;
   token.type = type;
   token.start = scanner.start;
-  token.length = (int)(scanner.current - scanner.start);
+  token.length = (size_t)(scanner.current - scanner.start);
   token.line = scanner.line;
+  token.column = (size_t)(scanner.start - scanner.lineStart) + 1;
+  token.error = NULL;
   return token;
 }
 
 static Token errorToken(const char* message) {
-  Token token;
-  token.type = TOKEN_ERROR;
-  token.start = message;
-  token.length = (int)strlen(message);
-  token.line = scanner.line;
+  Token token = makeToken(TOKEN_ERROR);
+  token.error = message;
   return token;
 }
 
@@ -83,6 +84,7 @@ static void skipWhitespace(void) {
       case '\n':
         scanner.line++;
         advance();
+        scanner.lineStart = scanner.current;
         break;
       case '/':
         if (peekNext() != '/') return;
@@ -145,7 +147,12 @@ static Token number(void) {
 
 static bool isLineBreak(char c) { return c == '\n' || c == '\r'; }
 
+static bool isEscape(char c) {
+  return c == 'n' || c == 'r' || c == 't' || c == '0' || c == '\\' || c == '"';
+}
+
 static Token string(void) {
+  const char* error = NULL;
   while (peek() != '"' && !isAtEnd()) {
     if (isLineBreak(peek())) {
       return errorToken("字符串不能直接换行，请使用 \\n");
@@ -153,12 +160,14 @@ static Token string(void) {
     // 跳过被转义的字符，避免 \" 提前结束字符串。
     // 反斜杠后紧跟换行时不跳过，让下一轮报"不能直接换行"。
     if (peek() == '\\' && peekNext() != '\0' && !isLineBreak(peekNext())) {
+      if (!isEscape(peekNext())) error = "未知的转义序列";
       advance();
     }
     advance();
   }
   if (isAtEnd()) return errorToken("字符串缺少结束引号");
   advance(); // 结束引号
+  if (error != NULL) return errorToken(error);
   return makeToken(TOKEN_STRING);
 }
 
@@ -201,11 +210,12 @@ Token scanToken(void) {
   return errorToken("非法字符");
 }
 
-const char* decodeStringLiteral(const Token* token, char* out, int* outLength) {
+const char* decodeStringLiteral(const Token* token, char* out, size_t* outLength) {
   // token 包含两侧引号，且 scanner 已保证不含直接换行。
   const char* p = token->start + 1;
   const char* end = token->start + token->length - 1;
-  int n = 0;
+  size_t n = 0;
+  *outLength = 0;
 
   while (p < end) {
     char c = *p++;
