@@ -12,7 +12,7 @@
 #if __has_cpp_attribute(gnu::format)
 #define CYLY_PRINTF(fmt, args) [[gnu::format(printf, fmt, args)]]
 #endif
-#elif defined(__has_c_attribute)
+#elif !defined(__cplusplus) && defined(__has_c_attribute)
 #if __has_c_attribute(gnu::format)
 #define CYLY_PRINTF(fmt, args) [[gnu::format(printf, fmt, args)]]
 #endif
