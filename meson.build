@@ -1,5 +1,7 @@
 project('Cyly', 'c',
   version: '0.1.0',
+  license: 'Apache-2.0 WITH LLVM-exception',
+  license_files: 'LICENSE',
   default_options: ['c_std=c23', 'warning_level=3', 'b_ndebug=if-release'])
 
 src_inc = include_directories('src')

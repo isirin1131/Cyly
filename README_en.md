@@ -26,3 +26,7 @@ The [language examples](examples/README.md) (documented in Chinese) cover syntax
 The [language specification](docs/language-spec.typ) (in Chinese) is the authoritative record of the language's syntax, semantics, and runtime rules. The earlier [design decisions](old/DESIGN_DECISIONS.md) (in Chinese) are archived for reference only; where they differ, the specification prevails.
 
 The specification covers source text, types and values, expressions, program organization, and implementation constraints, with grammar fragments, semantic rules, examples, and a diagnostic index. Run `make docs` with Typst and Chinese fonts installed to render the [PDF](output/pdf/cyly-language-spec.pdf). Font configuration, build instructions, and maintenance notes are in the [documentation guide](docs/README.md) (in Chinese).
+
+## License
+
+Licensed under the [Apache-2.0 WITH LLVM-exception](LICENSE) license.

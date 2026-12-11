@@ -26,3 +26,7 @@ Cyly 更在意程序实际做了什么，而不是语法表面隐藏了多少细
 [语言规范](docs/language-spec.typ) 是语言语义、语法和运行时规则的权威记录。早期的 [设计决策](old/DESIGN_DECISIONS.md) 已归档，仅供追溯；与规范不一致时以规范为准。
 
 规范按源文本、类型与值、表达式、程序组织和实现约束展开，包含文法片段、语义规则、示例及诊断索引。使用 Typst 运行 `make docs` 可生成 [PDF](output/pdf/cyly-language-spec.pdf)；字体配置、构建方法及维护事项见 [文档说明](docs/README.md)。
+
+## 许可证
+
+本项目采用 [Apache-2.0 WITH LLVM-exception](LICENSE) 许可证发布。
