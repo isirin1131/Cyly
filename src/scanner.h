@@ -1,12 +1,13 @@
 #ifndef Cyly_scanner_h
 #define Cyly_scanner_h
 
-#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "diag/diag.h"
+#include "source/source.h"
 
-typedef enum {
+typedef enum : uint8_t {
   // Single-character tokens.
   TOKEN_LEFT_PAREN,  // (
   TOKEN_RIGHT_PAREN, // )
@@ -40,43 +41,41 @@ typedef enum {
   TOKEN_ELSE,   // else
   TOKEN_FOR,    // for
   TOKEN_WHILE,  // while
-  TOKEN_FUNC,    // func
+  TOKEN_FUNC,   // func
   TOKEN_IF,     // if
-  TOKEN_NULL,    // null
+  TOKEN_NULL,   // null
   TOKEN_PRINT,  // print
   TOKEN_RETURN, // return
   TOKEN_VAR,    // var
 
-  TOKEN_ERROR, // 词法错误，词素保留发生错误的原文
-  TOKEN_EOF    // 文件结束，无对应符号
+  TOKEN_ERROR, // 词法错误，span 保留发生错误的原文区间
+  TOKEN_EOF    // 文件结束，span 为指向结尾的零长度区间
 } TokenType;
 
 typedef struct {
   TokenType type;
-  const char* start; // 始终指向原始源码（未经任何改写）。
-  size_t length;
-  size_t line;
-  size_t column; // 从 1 开始的字节列；开头的 UTF-8 BOM 不计入列号。
+  Span span; // 指向 SourceFile 原文的连续字节区间（未经任何改写）。
 } Token;
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// source 必须以 '\0' 结尾，且在扫描期间保持有效；path 与 diag 均须在扫描期间有效。
-// path 为 NULL 时诊断前缀使用 "<input>"；diag 为 NULL 时静默扫描（仍返回 TOKEN_ERROR）。
-// 只会跳过文件开头的 UTF-8 BOM，不会修改源码。
-void initScanner(const char* path, const char* source, Diag* diag);
-Token scanToken(void);
+// 初始化词法扫描器；file 与 file->data 须非 nullptr，且在扫描期间保持有效。
+// 起始位置自动使用 file->contentOffset（已跳过开头 UTF-8 BOM）；
+// diag 为 nullptr 时静默扫描（仍返回 TOKEN_ERROR）。
+void initScanner(const SourceFile* file, Diag* diag);
+[[nodiscard]] Token scanToken();
 
-// 把 TOKEN_STRING（含两侧引号）的转义序列解码为字符串的值。
-// out 至少需要 token->length 字节；成功返回 true 并写入 *outLength，
-// 遇到未知转义返回 false 且 *outLength 为 0。支持：\n \r \t \0 \\ \"
-bool decodeStringLiteral(const Token* token, char* out, size_t* outLength);
+// 把字符串字面量原文（含两侧引号）的转义序列解码为字符串字节值。
+// raw 须非 nullptr 且 rawLen >= 2；out 至少需要 rawLen 字节。
+// 成功返回 true 并写入 *outLength；遇到未知转义返回 false 且 *outLength 归零。
+// 支持：\n \r \t \0 \\ \"
+[[nodiscard]] bool decodeStringLiteral(const char* raw, size_t rawLen,
+                                       char* out, size_t* outLength);
 
 #ifdef __cplusplus
 }
 #endif
 
 #endif
-

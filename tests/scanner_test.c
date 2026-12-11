@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "diag/render.h"
 #include "scanner.h"
 
 static int failures = 0;
@@ -19,11 +20,18 @@ static int failures = 0;
     }                                                                  \
   } while (0)
 
-#define MAX_TOKENS 64
+static constexpr int MAX_TOKENS = 64;
 
-static int scanAllWithDiag(const char* path, const char* source, Token* tokens,
-                           Diag* diag) {
-  initScanner(path, source, diag);
+static int scanAllWithDiag(SourceMap* sources, const char* path,
+                           const char* text, Token* tokens, Diag* diag) {
+  FileId fileId = FILE_ID_INVALID;
+  SourceError err = {};
+  CHECK(sourceMapAddMemory(sources, path, text, strlen(text), &fileId, &err));
+  const SourceFile* file = sourceMapGet(sources, fileId);
+  CHECK(file != nullptr);
+  if (file == nullptr) return 0;
+
+  initScanner(file, diag);
   int n = 0;
   for (;;) {
     Token t = scanToken();
@@ -33,18 +41,31 @@ static int scanAllWithDiag(const char* path, const char* source, Token* tokens,
   return n;
 }
 
-static int scanAll(const char* source, Token* tokens) {
-  return scanAllWithDiag(NULL, source, tokens, NULL);
+static int scanAll(SourceMap* sources, const char* text, Token* tokens) {
+  return scanAllWithDiag(sources, nullptr, text, tokens, nullptr);
 }
 
-static int hasError(const Token* tokens, int n, size_t* line) {
+static size_t tokenLine(const SourceMap* sources, Token token) {
+  const SourceFile* file = sourceMapGet(sources, token.span.file);
+  CHECK(file != nullptr);
+  return sourceFilePos(file, token.span.offset).line;
+}
+
+static size_t tokenColumn(const SourceMap* sources, Token token) {
+  const SourceFile* file = sourceMapGet(sources, token.span.file);
+  CHECK(file != nullptr);
+  return sourceFilePos(file, token.span.offset).column;
+}
+
+static bool hasError(const SourceMap* sources, const Token* tokens, int n,
+                     size_t* line) {
   for (int i = 0; i < n; i++) {
     if (tokens[i].type == TOKEN_ERROR) {
-      if (line) *line = tokens[i].line;
-      return 1;
+      if (line != nullptr) *line = tokenLine(sources, tokens[i]);
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 static void readStream(FILE* f, char* buf, size_t cap) {
@@ -54,7 +75,7 @@ static void readStream(FILE* f, char* buf, size_t cap) {
 }
 
 // LF / CRLF / BOM / 末尾无换行：token 序列、词素、行号必须完全一致。
-static void testLineEndingsAndBom(void) {
+static void testLineEndingsAndBom() {
   const char* variants[] = {
       "var a = 1;\n// note\nprint \"hi\";\n",
       "var a = 1;\r\n// note\r\nprint \"hi\";\r\n",
@@ -62,126 +83,166 @@ static void testLineEndingsAndBom(void) {
       "\xEF\xBB\xBFvar a = 1;\r\n// note\r\nprint \"hi\";\r\n",
       "var a = 1;\n// note\nprint \"hi\";",
   };
-  Token expected[MAX_TOKENS];
-  int expectedCount = scanAll(variants[0], expected);
+  SourceMap sources = {};
+  sourceMapInit(&sources);
+
+  Token expected[MAX_TOKENS] = {};
+  int expectedCount = scanAll(&sources, variants[0], expected);
   CHECK(expectedCount == 9);
-  CHECK(!hasError(expected, expectedCount, NULL));
-  CHECK(expected[5].type == TOKEN_PRINT && expected[5].line == 3);
+  CHECK(!hasError(&sources, expected, expectedCount, nullptr));
+  CHECK(expected[5].type == TOKEN_PRINT && tokenLine(&sources, expected[5]) == 3);
 
   for (size_t v = 1; v < sizeof(variants) / sizeof(variants[0]); v++) {
-    Token actual[MAX_TOKENS];
-    int count = scanAll(variants[v], actual);
+    Token actual[MAX_TOKENS] = {};
+    int count = scanAll(&sources, variants[v], actual);
     CHECK(count == expectedCount);
     for (int i = 0; i < count && i < expectedCount; i++) {
       CHECK(actual[i].type == expected[i].type);
       // 末尾无换行时 EOF 本来就在上一行，只比较非 EOF token 的行号
-      if (actual[i].type != TOKEN_EOF) CHECK(actual[i].line == expected[i].line);
-      CHECK(actual[i].length == expected[i].length);
-      CHECK(memcmp(actual[i].start, expected[i].start, actual[i].length) == 0);
+      if (actual[i].type != TOKEN_EOF) {
+        CHECK(tokenLine(&sources, actual[i]) == tokenLine(&sources, expected[i]));
+      }
+      CHECK(actual[i].span.length == expected[i].span.length);
+      const char* actualText = sourceSpanText(&sources, actual[i].span);
+      const char* expectedText = sourceSpanText(&sources, expected[i].span);
+      CHECK(actualText != nullptr && expectedText != nullptr);
+      if (actualText != nullptr && expectedText != nullptr) {
+        CHECK(memcmp(actualText, expectedText, actual[i].span.length) == 0);
+      }
     }
   }
+  sourceMapFree(&sources);
 }
 
 // 用户写的 "\r" 转义：词素保持原文，解码后才是 CR 字节。
-static void testEscapeIsPreserved(void) {
-  Token t[MAX_TOKENS];
-  int n = scanAll("\"a\\rb\"", t);
-  CHECK(n == 2 && t[0].type == TOKEN_STRING);
-  CHECK(t[0].length == 6 && memcmp(t[0].start, "\"a\\rb\"", 6) == 0);
+static void testEscapeIsPreserved() {
+  SourceMap sources = {};
+  sourceMapInit(&sources);
 
-  char out[16];
+  Token t[MAX_TOKENS] = {};
+  int n = scanAll(&sources, "\"a\\rb\"", t);
+  CHECK(n == 2 && t[0].type == TOKEN_STRING);
+  const char* raw = sourceSpanText(&sources, t[0].span);
+  CHECK(t[0].span.length == 6 && raw != nullptr && memcmp(raw, "\"a\\rb\"", 6) == 0);
+
+  char out[16] = {};
   size_t len = 0;
-  CHECK(decodeStringLiteral(&t[0], out, &len));
+  CHECK(decodeStringLiteral(raw, t[0].span.length, out, &len));
   CHECK(len == 3 && memcmp(out, "a\rb", 3) == 0);
 
-  n = scanAll("\"q\\\"x\\\\\"", t); // "q\"x\\"
+  n = scanAll(&sources, "\"q\\\"x\\\\\"", t); // "q\"x\\"
   CHECK(n == 2 && t[0].type == TOKEN_STRING);
-  CHECK(decodeStringLiteral(&t[0], out, &len));
+  raw = sourceSpanText(&sources, t[0].span);
+  CHECK(decodeStringLiteral(raw, t[0].span.length, out, &len));
   CHECK(len == 4 && memcmp(out, "q\"x\\", 4) == 0);
 
-  FILE* errStream = tmpfile();
-  CHECK(errStream != NULL);
-  if (errStream != NULL) {
-    Diag diag;
-    diagInit(&diag, errStream);
-    n = scanAllWithDiag(NULL, "\"\\q\" print", t, &diag);
-    CHECK(n == 3 && t[0].type == TOKEN_ERROR);
-    CHECK(t[0].length == 4 && memcmp(t[0].start, "\"\\q\"", 4) == 0);
-    CHECK(t[1].type == TOKEN_PRINT); // 消耗整个错误字符串后继续扫描。
-    CHECK(diag.errorCount == 1);
-    char text[512];
-    readStream(errStream, text, sizeof(text));
-    CHECK(strstr(text, "<input>:1:1: error: 未知的转义序列\n") != NULL);
-    CHECK(fclose(errStream) == 0);
+  // 直接校验纯数据 Diag 收集结果，无需借助临时文件。
+  Diag diag = {};
+  diagInit(&diag);
+  n = scanAllWithDiag(&sources, nullptr, "\"\\q\" print", t, &diag);
+  CHECK(n == 3 && t[0].type == TOKEN_ERROR);
+  raw = sourceSpanText(&sources, t[0].span);
+  CHECK(t[0].span.length == 4 && raw != nullptr && memcmp(raw, "\"\\q\"", 4) == 0);
+  CHECK(t[1].type == TOKEN_PRINT); // 消耗整个错误字符串后继续扫描。
+  CHECK(diag.errorCount == 1 && diag.count == 1);
+  if (diag.count == 1) {
+    CHECK(diag.items[0].level == DIAG_ERROR);
+    CHECK(diag.items[0].locKind == DIAG_LOC_SPAN);
+    CHECK(diag.items[0].span.file == t[0].span.file &&
+          diag.items[0].span.offset == t[0].span.offset &&
+          diag.items[0].span.length == t[0].span.length);
+    CHECK(strcmp(diag.items[0].message, "未知的转义序列") == 0);
   }
+  diagFree(&diag);
 
-  // 直接传入含未知转义的 token 时返回 false 且 *outLength 归零。
+  // 直接传入含未知转义的字面量时返回 false 且 *outLength 归零。
   len = 99;
-  CHECK(!decodeStringLiteral(&t[0], out, &len));
+  raw = sourceSpanText(&sources, t[0].span);
+  CHECK(!decodeStringLiteral(raw, t[0].span.length, out, &len));
   CHECK(len == 0);
 
-  n = scanAll("\"a\\0b\"", t);
+  n = scanAll(&sources, "\"a\\0b\"", t);
   CHECK(t[0].type == TOKEN_STRING);
-  CHECK(decodeStringLiteral(&t[0], out, &len));
+  raw = sourceSpanText(&sources, t[0].span);
+  CHECK(decodeStringLiteral(raw, t[0].span.length, out, &len));
   CHECK(len == 3 && memcmp(out, "a\0b", 3) == 0);
+
+  sourceMapFree(&sources);
 }
 
-static void testRawLineBreakInStringIsError(void) {
-  Token t[MAX_TOKENS];
+static void testRawLineBreakInStringIsError() {
+  SourceMap sources = {};
+  sourceMapInit(&sources);
+  Token t[MAX_TOKENS] = {};
   size_t line = 0;
-  CHECK(hasError(t, scanAll("\"a\nb\"", t), &line) && line == 1);
-  CHECK(hasError(t, scanAll("\"a\r\nb\"", t), &line) && line == 1);
-  CHECK(hasError(t, scanAll("\"a\\\nb\"", t), &line) && line == 1);
-  CHECK(hasError(t, scanAll("\"abc", t), NULL)); // 缺少结束引号
+  CHECK(hasError(&sources, t, scanAll(&sources, "\"a\nb\"", t), &line) && line == 1);
+  CHECK(hasError(&sources, t, scanAll(&sources, "\"a\r\nb\"", t), &line) && line == 1);
+  CHECK(hasError(&sources, t, scanAll(&sources, "\"a\\\nb\"", t), &line) && line == 1);
+  CHECK(hasError(&sources, t, scanAll(&sources, "\"abc", t), nullptr)); // 缺少结束引号
+  sourceMapFree(&sources);
 }
 
-static void testLoneCrIsError(void) {
-  Token t[MAX_TOKENS];
-  CHECK(hasError(t, scanAll("var a = 1;\rprint a;", t), NULL));
+static void testLoneCrIsError() {
+  SourceMap sources = {};
+  sourceMapInit(&sources);
+  Token t[MAX_TOKENS] = {};
+  CHECK(hasError(&sources, t, scanAll(&sources, "var a = 1;\rprint a;", t), nullptr));
+  sourceMapFree(&sources);
 }
 
-static void testNonAscii(void) {
-  Token t[MAX_TOKENS];
+static void testNonAscii() {
+  SourceMap sources = {};
+  sourceMapInit(&sources);
+  Token t[MAX_TOKENS] = {};
   // 字符串和注释里允许任意 UTF-8
-  CHECK(!hasError(t, scanAll("print \"你好\"; // 注释\n", t), NULL));
+  CHECK(!hasError(&sources, t, scanAll(&sources, "print \"你好\"; // 注释\n", t), nullptr));
 
   // 代码中的全角分号：整个字符算一个错误
-  int n = scanAll("print 1\xEF\xBC\x9B", t); // print 1；
+  int n = scanAll(&sources, "print 1\xEF\xBC\x9B", t); // print 1；
   int errors = 0;
   for (int i = 0; i < n; i++) errors += t[i].type == TOKEN_ERROR;
   CHECK(errors == 1);
 
   // 文件中间的 BOM 是错误
-  CHECK(hasError(t, scanAll("var a;\n\xEF\xBB\xBFvar b;", t), NULL));
+  CHECK(hasError(&sources, t, scanAll(&sources, "var a;\n\xEF\xBB\xBFvar b;", t), nullptr));
+  sourceMapFree(&sources);
 }
 
-static void testErrorLocationsAndDiagnostics(void) {
+static void testErrorLocationsAndDiagnostics() {
   FILE* errStream = tmpfile();
-  if (errStream == NULL) { failures++; return; }
-  Diag diag;
-  diagInit(&diag, errStream);
+  if (errStream == nullptr) { failures++; return; }
+
+  SourceMap sources = {};
+  sourceMapInit(&sources);
+  Diag diag = {};
+  diagInit(&diag);
 
   const char* source = "\xEF\xBB\xBF@\r\n  \xEF\xBC\x9B\r\"\\q\"";
-  Token t[MAX_TOKENS];
-  int n = scanAllWithDiag("test.cy", source, t, &diag);
+  Token t[MAX_TOKENS] = {};
+  int n = scanAllWithDiag(&sources, "test.cy", source, t, &diag);
   CHECK(n == 5 && diag.errorCount == 4);
-  CHECK(t[0].type == TOKEN_ERROR && t[0].start == source + 3 && t[0].length == 1);
-  CHECK(t[0].line == 1 && t[0].column == 1);
-  CHECK(t[1].type == TOKEN_ERROR && t[1].start == source + 8 && t[1].length == 3);
-  CHECK(t[1].line == 2 && t[1].column == 3);
-  CHECK(t[2].type == TOKEN_ERROR && t[2].line == 2 && t[2].column == 6);
-  CHECK(t[3].type == TOKEN_ERROR && t[3].line == 2 && t[3].column == 7);
+  CHECK(t[0].type == TOKEN_ERROR && t[0].span.offset == 3 && t[0].span.length == 1);
+  CHECK(tokenLine(&sources, t[0]) == 1 && tokenColumn(&sources, t[0]) == 1);
+  CHECK(t[1].type == TOKEN_ERROR && t[1].span.offset == 8 && t[1].span.length == 3);
+  CHECK(tokenLine(&sources, t[1]) == 2 && tokenColumn(&sources, t[1]) == 3);
+  CHECK(t[2].type == TOKEN_ERROR && tokenLine(&sources, t[2]) == 2 &&
+        tokenColumn(&sources, t[2]) == 6);
+  CHECK(t[3].type == TOKEN_ERROR && tokenLine(&sources, t[3]) == 2 &&
+        tokenColumn(&sources, t[3]) == 7);
 
-  n = scanAllWithDiag("test.cy", "\n  \"missing", t, &diag);
+  n = scanAllWithDiag(&sources, "test.cy", "\n  \"missing", t, &diag);
   CHECK(n == 2 && t[0].type == TOKEN_ERROR);
-  CHECK(t[0].line == 2 && t[0].column == 3);
-  CHECK(t[0].length == 8 && memcmp(t[0].start, "\"missing", 8) == 0);
+  CHECK(tokenLine(&sources, t[0]) == 2 && tokenColumn(&sources, t[0]) == 3);
+  const char* raw = sourceSpanText(&sources, t[0].span);
+  CHECK(t[0].span.length == 8 && raw != nullptr && memcmp(raw, "\"missing", 8) == 0);
 
-  n = scanAllWithDiag("test.cy", "\"bad\n", t, &diag);
+  n = scanAllWithDiag(&sources, "test.cy", "\"bad\n", t, &diag);
   CHECK(n == 2 && t[0].type == TOKEN_ERROR);
-  CHECK(diag.errorCount == 6);
+  CHECK(diag.errorCount == 6 && diag.count == 6);
 
-  char text[2048];
+  diagRender(&diag, &sources, errStream, DIAG_COLOR_NEVER);
+
+  char text[2048] = {};
   readStream(errStream, text, sizeof(text));
   const char* expected =
       "test.cy:1:1: error: 非法字符\n"
@@ -203,10 +264,12 @@ static void testErrorLocationsAndDiagnostics(void) {
       " 1 | \"bad\n"
       "   | ^~~~\n";
   CHECK(strcmp(text, expected) == 0);
+  diagFree(&diag);
+  sourceMapFree(&sources);
   CHECK(fclose(errStream) == 0);
 }
 
-int main(void) {
+int main() {
   testLineEndingsAndBom();
   testEscapeIsPreserved();
   testRawLineBreakInStringIsError();

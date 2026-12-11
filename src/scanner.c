@@ -1,37 +1,35 @@
 #include "scanner.h"
 
-#include <stdbool.h>
 #include <string.h>
 
+#include "tool/debug.h"
+
 // 设计原则：
-//   1. 源码原样保留：直接扫描原始缓冲区，Token 指向原文。
-//   2. 只识别文件格式层（开头的 BOM、行尾的 CRLF），不改写内容。
+//   1. 源码原样保留：直接扫描 SourceFile 的原始缓冲区，Token 只存 12 字节 Span。
+//   2. 行号、列号与开头 BOM 均由 source/ 统一管理，扫描热路径零行号维护成本。
 //   3. 字符串内容必须显式写出：普通字符串不允许直接换行，\r 等只能通过转义得到。
 //   4. 看不懂就报错，不悄悄修正（单独的 CR、非 ASCII 字符出现在代码中）。
 
 typedef struct {
-  const char* path;
-  const char* source;
+  FileId fileId;
+  const char* base;    // file->data 起点，用于计算相对文件开头的字节偏移。
   Diag* diag;
-  const char* start;
-  const char* current;
-  const char* lineStart;
-  size_t line;
+  const char* start;   // 当前 token 起始指针。
+  const char* current; // 当前扫描指针。
 } Scanner;
 
-static Scanner scanner;
+static Scanner scanner = {};
 
-void initScanner(const char* path, const char* source, Diag* diag) {
-  CYLY_ASSERT(source != NULL);
-  scanner.path = path;
-  scanner.source = source;
-  scanner.diag = diag;
-  // strncmp 遇到 '\0' 会停下，源码不足 3 字节时也安全。
-  if (strncmp(source, "\xEF\xBB\xBF", 3) == 0) source += 3;
-  scanner.start = source;
-  scanner.current = source;
-  scanner.lineStart = source;
-  scanner.line = 1;
+void initScanner(const SourceFile* file, Diag* diag) {
+  CYLY_ASSERT(file != nullptr && file->data != nullptr);
+  const char* content = file->data + file->contentOffset;
+  scanner = (Scanner){
+      .fileId = file->id,
+      .base = file->data,
+      .diag = diag,
+      .start = content,
+      .current = content,
+  };
 }
 
 static bool isAlpha(char c) {
@@ -40,16 +38,16 @@ static bool isAlpha(char c) {
 
 static bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
-static bool isAtEnd(void) { return *scanner.current == '\0'; }
+static bool isAtEnd() { return *scanner.current == '\0'; }
 
-static char advance(void) {
+static char advance() {
   scanner.current++;
   return scanner.current[-1];
 }
 
-static char peek(void) { return *scanner.current; }
+static char peek() { return *scanner.current; }
 
-static char peekNext(void) {
+static char peekNext() {
   if (isAtEnd()) return '\0';
   return scanner.current[1];
 }
@@ -61,43 +59,34 @@ static bool match(char expected) {
 }
 
 static Token makeToken(TokenType type) {
-  Token token;
-  token.type = type;
-  token.start = scanner.start;
-  token.length = (size_t)(scanner.current - scanner.start);
-  token.line = scanner.line;
-  token.column = (size_t)(scanner.start - scanner.lineStart) + 1;
-  return token;
+  return (Token){
+      .type = type,
+      .span =
+          {
+              .file = scanner.fileId,
+              .offset = (uint32_t)(scanner.start - scanner.base),
+              .length = (uint32_t)(scanner.current - scanner.start),
+          },
+  };
 }
 
 static Token errorToken(const char* message) {
   Token token = makeToken(TOKEN_ERROR);
-  DiagLoc loc = {
-      .path = scanner.path != NULL ? scanner.path : "<input>",
-      .source = scanner.source,
-      .line = token.line,
-      .column = token.column,
-      .length = token.length,
-  };
-  diagAt(scanner.diag, DIAG_ERROR, loc, "%s", message);
+  diagAt(scanner.diag, DIAG_ERROR, token.span, "%s", message);
   return token;
 }
 
-static void skipWhitespace(void) {
+static void skipWhitespace() {
   for (;;) {
     switch (peek()) {
       case ' ':
       case '\t':
+      case '\n':
         advance();
         break;
       case '\r':
         if (peekNext() != '\n') return; // 单独的 CR：交给 scanToken 报错
-        advance();                      // 跳过 \r，下一轮由 '\n' 负责 line++
-        break;
-      case '\n':
-        scanner.line++;
-        advance();
-        scanner.lineStart = scanner.current;
+        advance();                      // 跳过 CRLF 中的 \r，由下一轮消费 \n
         break;
       case '/':
         if (peekNext() != '/') return;
@@ -119,7 +108,7 @@ static TokenType checkKeyword(int start, int length, const char* rest,
   return TOKEN_IDENTIFIER;
 }
 
-static TokenType identifierType(void) {
+static TokenType identifierType() {
   switch (scanner.start[0]) {
     case 'a': return checkKeyword(1, 2, "nd", TOKEN_AND);
     case 'e': return checkKeyword(1, 3, "lse", TOKEN_ELSE);
@@ -144,12 +133,12 @@ static TokenType identifierType(void) {
   return TOKEN_IDENTIFIER;
 }
 
-static Token identifier(void) {
+static Token identifier() {
   while (isAlpha(peek()) || isDigit(peek())) advance();
   return makeToken(identifierType());
 }
 
-static Token number(void) {
+static Token number() {
   while (isDigit(peek())) advance();
   if (peek() == '.' && isDigit(peekNext())) {
     advance(); // 吃掉 '.'
@@ -164,8 +153,8 @@ static bool isEscape(char c) {
   return c == 'n' || c == 'r' || c == 't' || c == '0' || c == '\\' || c == '"';
 }
 
-static Token string(void) {
-  const char* error = NULL;
+static Token string() {
+  const char* error = nullptr;
   while (peek() != '"' && !isAtEnd()) {
     if (isLineBreak(peek())) {
       return errorToken("字符串不能直接换行，请使用 \\n");
@@ -180,11 +169,11 @@ static Token string(void) {
   }
   if (isAtEnd()) return errorToken("字符串缺少结束引号");
   advance(); // 结束引号
-  if (error != NULL) return errorToken(error);
+  if (error != nullptr) return errorToken(error);
   return makeToken(TOKEN_STRING);
 }
 
-Token scanToken(void) {
+Token scanToken() {
   skipWhitespace();
   scanner.start = scanner.current;
 
@@ -223,12 +212,13 @@ Token scanToken(void) {
   return errorToken("非法字符");
 }
 
-bool decodeStringLiteral(const Token* token, char* out, size_t* outLength) {
-  CYLY_ASSERT(token != NULL && out != NULL && outLength != NULL);
-  CYLY_ASSERT(token->start != NULL && token->length >= 2);
-  // token 包含两侧引号，且 scanner 已保证不含直接换行。
-  const char* p = token->start + 1;
-  const char* end = token->start + token->length - 1;
+bool decodeStringLiteral(const char* raw, size_t rawLen, char* out,
+                         size_t* outLength) {
+  CYLY_ASSERT(raw != nullptr && out != nullptr && outLength != nullptr);
+  CYLY_ASSERT(rawLen >= 2);
+  // raw 包含两侧引号，且 scanner 已保证不含直接换行。
+  const char* p = raw + 1;
+  const char* end = raw + rawLen - 1;
   size_t n = 0;
   *outLength = 0;
 
