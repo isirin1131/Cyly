@@ -49,7 +49,7 @@ test('source', executable('source_test', 'tests/source_test.c',
 diag_test = executable('diag_test', 'tests/diag_test.c',
   link_with: cyly_core,
   include_directories: src_inc)
-test('diag', diag_test)
+test('diag', diag_test, env: ['NO_COLOR=', 'FORCE_COLOR='])
 
 # 仅链接 tool_sources 与 span.c，在链接期锁死 source/ 对 diag/ 零依赖。
 test('source-failures', executable('source_failure_test',

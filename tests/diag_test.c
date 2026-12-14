@@ -6,6 +6,7 @@
 #include "diag/render.h"
 #include "source/source.h"
 #include "tool/debug.h"
+#include "tool/term.h"
 
 static int failures = 0;
 
@@ -262,6 +263,8 @@ static void testNullGuardsAndHasErrors() {
   diagReport(&diag, DIAG_ERROR, "err");
   CHECK(diagHasErrors(&diag));
   diagRender(&diag, nullptr, nullptr, DIAG_COLOR_AUTO);
+  CHECK(!termSupportsColor(nullptr));
+  termPrepareColor(nullptr);
   diagFree(&diag);
 }
 

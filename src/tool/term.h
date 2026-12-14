@@ -15,8 +15,15 @@
 extern "C" {
 #endif
 
-// 检查输出流是否适合启用 ANSI 彩色（考虑 TTY、NO_COLOR、TERM 与 Windows 控制台）。
+// 按 CPython 3.13 约定检查输出流是否适合启用 ANSI 彩色：
+// 环境变量优先级为 NO_COLOR（非空即禁用）> FORCE_COLOR（非空即强制启用）> TERM，
+// 随后探测目标流是否为支持 ANSI 的终端（POSIX TTY 或 Windows 控制台）。
+// 注意：在 Windows 原生控制台上会调用 SetConsoleMode 尝试开启虚拟终端处理标志。
 [[nodiscard]] bool termSupportsColor(FILE* out);
+
+// 在强制输出 ANSI 彩色前准备工作：若为 Windows 原生控制台，尝试开启
+// ENABLE_VIRTUAL_TERMINAL_PROCESSING（有修改控制台模式的副作用）；其余平台与流无操作。
+void termPrepareColor(FILE* out);
 
 // color 为 true 时向 out 输出 ANSI 样式序列；为 false 时不输出。
 void termBeginStyle(FILE* out, bool color, const char* code);

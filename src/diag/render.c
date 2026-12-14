@@ -8,9 +8,13 @@ static constexpr size_t TAB_WIDTH = 4;
 
 static bool resolveColor(FILE* out, DiagColorMode colorMode) {
   switch (colorMode) {
-    case DIAG_COLOR_AUTO:   return termSupportsColor(out);
-    case DIAG_COLOR_ALWAYS: return true;
-    case DIAG_COLOR_NEVER:  return false;
+    case DIAG_COLOR_AUTO:
+      return termSupportsColor(out);
+    case DIAG_COLOR_ALWAYS:
+      termPrepareColor(out);
+      return true;
+    case DIAG_COLOR_NEVER:
+      return false;
   }
   CYLY_ICE("执行到不可达分支");
 }
