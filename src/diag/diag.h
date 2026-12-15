@@ -4,11 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "source/span.h"
+#include "diag/source_stub.h"
 #include "tool/debug.h"
 
-// 纯数据诊断收集与记账接口（仅依赖 source/span.h 与 tool/debug.h）：
-//   - 不绑定 FILE*、终端色彩或 SourceMap；终端渲染见 "diag/render.h"；
+// 纯数据诊断收集与记账接口（仅依赖临时源码桩与 tool/debug.h）：
+//   - 不绑定 FILE* 或 SourceMap；终端渲染见 "diag/render.h"；
 //   - 所有记录入口均接收 Diag*，diag 为 nullptr 时静默忽略。
 
 typedef enum : uint8_t {

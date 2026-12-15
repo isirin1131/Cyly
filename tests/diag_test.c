@@ -4,9 +4,9 @@
 
 #include "diag/diag.h"
 #include "diag/render.h"
-#include "source/source.h"
+#include "diag/source_stub.h"
 #include "tool/debug.h"
-#include "tool/term.h"
+#include "tool/utf8.h"
 
 static int failures = 0;
 
@@ -35,14 +35,49 @@ static void checkOutput(FILE* f, const char* expected) {
   }
 }
 
-static FileId addSource(SourceMap* map, const char* path, const char* text) {
-  FileId id = FILE_ID_INVALID;
-  SourceError err = {};
-  CHECK(sourceMapAddMemory(map, path, text, strlen(text), &id, &err));
+// 栈上测试源码仓库：配合 diag/source_stub.h 使用，零堆分配。
+typedef struct {
+  SourceFile files[8];
+  uint32_t lineOffsets[8][32];
+  uint32_t count;
+} StubSources;
+
+static FileId addStubFile(StubSources* store, const char* path,
+                          const char* text, bool stripLeadingBom) {
+  CHECK(store->count < 8);
+  uint32_t slot = store->count++;
+  size_t len = strlen(text);
+  uint32_t contentOffset =
+      stripLeadingBom ? (uint32_t)utf8BomLength(text, len) : 0;
+  uint32_t lineCount = 0;
+  store->lineOffsets[slot][lineCount++] = contentOffset;
+  for (size_t i = contentOffset; i < len; i++) {
+    if (text[i] == '\n') {
+      CHECK(lineCount < 32);
+      store->lineOffsets[slot][lineCount++] = (uint32_t)(i + 1);
+    }
+  }
+  FileId id = slot + 1;
+  store->files[slot] = (SourceFile){
+      .id = id,
+      .path = path,
+      .data = text,
+      .length = (uint32_t)len,
+      .contentOffset = contentOffset,
+      .lineOffsets = store->lineOffsets[slot],
+      .lineCount = lineCount,
+  };
   return id;
 }
 
-// 纯数据收集测试：不碰 FILE*、终端或 SourceMap，直接断言结构化条目与扩容清理。
+static SourceMap asSourceMap(const StubSources* store) {
+  return (SourceMap){
+      .files = store->files,
+      .count = store->count,
+  };
+}
+
+// 纯数据收集测试：不碰 FILE* 或 SourceMap，直接断言结构化条目与扩容清理。
 static void testStructuredCollection() {
   Diag diag = {};
   diagInit(&diag);
@@ -97,8 +132,7 @@ static void testLevelsAndLocErrors() {
   CHECK(diag.errorCount == 5);
   CHECK(diag.warningCount == 1);
 
-  // tmpfile 不是 TTY，DIAG_COLOR_AUTO 应自动关闭彩色。
-  diagRender(&diag, nullptr, out, DIAG_COLOR_AUTO);
+  diagRender(&diag, nullptr, out);
 
   char expected[1024] = {};
   snprintf(expected, sizeof(expected),
@@ -119,33 +153,32 @@ static void testSnippetsAndAlignment() {
   FILE* out = tmpfile();
   if (out == nullptr) { failures++; return; }
 
-  SourceMap sources = {};
-  sourceMapInit(&sources);
+  StubSources store = {};
   Diag diag = {};
   diagInit(&diag);
 
   // BOM + CRLF + 单字符与多字符高亮
-  FileId f1 = addSource(&sources, "a.cy", "\xEF\xBB\xBF@\r\n  \"\\q\";\r\n");
+  FileId f1 = addStubFile(&store, "a.cy", "\xEF\xBB\xBF@\r\n  \"\\q\";\r\n", true);
   diagAt(&diag, DIAG_ERROR, (Span){f1, 3, 1}, "非法字符");
   diagAt(&diag, DIAG_ERROR, (Span){f1, 8, 4}, "未知的转义序列");
 
-  // 中文双宽字符与全角分号对齐
-  FileId f2 = addSource(&sources, "b.cy", "print \"你好\"; @\nprint 1\xEF\xBC\x9B");
+  // 多字节 UTF-8 按单码点 1 列计数
+  FileId f2 = addStubFile(&store, "b.cy", "print \"你好\"; @\nprint 1\xEF\xBC\x9B", true);
   diagAt(&diag, DIAG_ERROR, (Span){f2, 16, 1}, "非法字符");
   diagAt(&diag, DIAG_ERROR, (Span){f2, 25, 3}, "非 ASCII 字符");
 
   // Tab 按 4 列对齐
-  FileId f3 = addSource(&sources, "c.cy", "\t@\na\t@");
+  FileId f3 = addStubFile(&store, "c.cy", "\t@\na\t@", true);
   diagAt(&diag, DIAG_WARNING, (Span){f3, 1, 1}, "tab1");
   diagAt(&diag, DIAG_NOTE, (Span){f3, 5, 1}, "tab2");
 
-  // 孤立 CR、文件中部 BOM、非法 UTF-8 与控制字节占位
-  FileId f4 = addSource(&sources, "d.cy", "a\rb\n\xEF\xBB\xBFx\n\x01\xFF");
+  // 孤立 CR 与 C0 控制字节占位
+  FileId f4 = addStubFile(&store, "d.cy", "a\rb\n\x01x", true);
   diagAt(&diag, DIAG_ERROR, (Span){f4, 1, 1}, "lone cr");
-  diagAt(&diag, DIAG_ERROR, (Span){f4, 4, 3}, "mid bom");
-  diagAt(&diag, DIAG_ERROR, (Span){f4, 10, 1}, "bad byte");
+  diagAt(&diag, DIAG_ERROR, (Span){f4, 4, 1}, "ctrl byte");
 
-  diagRender(&diag, &sources, out, DIAG_COLOR_NEVER);
+  SourceMap sources = asSourceMap(&store);
+  diagRender(&diag, &sources, out);
 
   const char* expected =
       "a.cy:1:1: error: 非法字符\n"
@@ -156,10 +189,10 @@ static void testSnippetsAndAlignment() {
       "   |   ^~~~\n"
       "b.cy:1:17: error: 非法字符\n"
       " 1 | print \"你好\"; @\n"
-      "   |               ^\n"
+      "   |             ^\n"
       "b.cy:2:8: error: 非 ASCII 字符\n"
       " 2 | print 1；\n"
-      "   |        ^~\n"
+      "   |        ^\n"
       "c.cy:1:2: warning: tab1\n"
       " 1 |     @\n"
       "   |     ^\n"
@@ -169,15 +202,11 @@ static void testSnippetsAndAlignment() {
       "d.cy:1:2: error: lone cr\n"
       " 1 | a<CR>b\n"
       "   |  ^~~~\n"
-      "d.cy:2:1: error: mid bom\n"
-      " 2 | <BOM>x\n"
-      "   | ^~~~~\n"
-      "d.cy:3:2: error: bad byte\n"
-      " 3 | <0x01><0xFF>\n"
-      "   |       ^~~~~~\n";
+      "d.cy:2:1: error: ctrl byte\n"
+      " 2 | <0x01>x\n"
+      "   | ^~~~~~\n";
   checkOutput(out, expected);
   diagFree(&diag);
-  sourceMapFree(&sources);
   CHECK(fclose(out) == 0);
 }
 
@@ -185,14 +214,13 @@ static void testEdgeCasesAndGutter() {
   FILE* out = tmpfile();
   if (out == nullptr) { failures++; return; }
 
-  SourceMap sources = {};
-  sourceMapInit(&sources);
+  StubSources store = {};
   Diag diag = {};
   diagInit(&diag);
 
-  FileId fAbc = addSource(&sources, "e.cy", "abc");
-  FileId fMulti = addSource(&sources, "e.cy", "ab\ncd");
-  FileId fTen = addSource(&sources, "e.cy", "\n\n\n\n\n\n\n\n\nxy");
+  FileId fAbc = addStubFile(&store, "e.cy", "abc", true);
+  FileId fMulti = addStubFile(&store, "e.cy", "ab\ncd", true);
+  FileId fTen = addStubFile(&store, "e.cy", "\n\n\n\n\n\n\n\n\nxy", true);
 
   // 无效 Span 退化为无位置诊断、EOF 点位置、跨行截断、两位数行号对齐与截断提示
   diagAt(&diag, DIAG_ERROR, (Span){}, "no span");
@@ -201,7 +229,8 @@ static void testEdgeCasesAndGutter() {
   diagAt(&diag, DIAG_ERROR, (Span){fTen, 10, 1}, "line ten");
   diag.truncated = true;
 
-  diagRender(&diag, &sources, out, DIAG_COLOR_NEVER);
+  SourceMap sources = asSourceMap(&store);
+  diagRender(&diag, &sources, out);
 
   const char* expected =
       "cyly: error: no span\n"
@@ -217,31 +246,29 @@ static void testEdgeCasesAndGutter() {
       "cyly: note: 内存不足，部分诊断消息未能完整记录\n";
   checkOutput(out, expected);
   diagFree(&diag);
-  sourceMapFree(&sources);
   CHECK(fclose(out) == 0);
 }
 
-static void testColorOutputAndRenderOne() {
+static void testRenderOne() {
   FILE* out = tmpfile();
   if (out == nullptr) { failures++; return; }
 
-  SourceMap sources = {};
-  sourceMapInit(&sources);
-  FileId f = addSource(&sources, "f.cy", "let @;");
+  StubSources store = {};
+  FileId f = addStubFile(&store, "f.cy", "let @;", true);
   Diag diag = {};
   diagInit(&diag);
 
   diagAt(&diag, DIAG_ERROR, (Span){f, 4, 1}, "bad");
   CHECK(diag.count == 1);
-  diagRenderOne(&diag.items[0], &sources, out, DIAG_COLOR_ALWAYS);
+  SourceMap sources = asSourceMap(&store);
+  diagRenderOne(&diag.items[0], &sources, out);
 
   const char* expected =
-      "\033[1mf.cy:1:5:\033[0m \033[1;31merror:\033[0m bad\n"
-      "\033[36m 1 | \033[0mlet @;\n"
-      "\033[36m   | \033[0m    \033[1;31m^\033[0m\n";
+      "f.cy:1:5: error: bad\n"
+      " 1 | let @;\n"
+      "   |     ^\n";
   checkOutput(out, expected);
   diagFree(&diag);
-  sourceMapFree(&sources);
   CHECK(fclose(out) == 0);
 }
 
@@ -251,8 +278,8 @@ static void testNullGuardsAndHasErrors() {
   diagReport(nullptr, DIAG_ERROR, "ignored");
   diagAtLoc(nullptr, DIAG_ERROR, "x.cy", 0, 0, "ignored");
   diagAt(nullptr, DIAG_ERROR, (Span){}, "ignored");
-  diagRender(nullptr, nullptr, nullptr, DIAG_COLOR_AUTO);
-  diagRenderOne(nullptr, nullptr, nullptr, DIAG_COLOR_AUTO);
+  diagRender(nullptr, nullptr, nullptr);
+  diagRenderOne(nullptr, nullptr, nullptr);
 
   Diag diag = {};
   diagInit(&diag);
@@ -262,69 +289,64 @@ static void testNullGuardsAndHasErrors() {
   CHECK(!diagHasErrors(&diag));
   diagReport(&diag, DIAG_ERROR, "err");
   CHECK(diagHasErrors(&diag));
-  diagRender(&diag, nullptr, nullptr, DIAG_COLOR_AUTO);
-  CHECK(!termSupportsColor(nullptr));
-  termPrepareColor(nullptr);
+  diagRender(&diag, nullptr, nullptr);
   diagFree(&diag);
 }
 
-static void testUtf8Snippets() {
-  FILE* out = tmpfile();
-  if (out == nullptr) { failures++; return; }
+static void testUtf8Escaping() {
+  FILE* rawOut = tmpfile();
+  if (rawOut == nullptr) { failures++; return; }
 
-  SourceMap sources = {};
-  sourceMapInit(&sources);
+  // 渲染器纵深防御测试：过长编码、UTF-16 代理项、正文 BOM、坏字节、C1 与 BiDi 控制符均安全转义。
+  StubSources store = {};
+  const char* rawSrc =
+      "\xC0\xAF\n"         // off 0..2
+      "\xED\xA0\x80\n"     // off 3..6
+      "\xEF\xBB\xBFx\n"    // off 7..11
+      "\x01\xFF\n"         // off 12..14
+      "\xC2\x85@\n"        // off 15..18 ('@' at 17)
+      "a\xE2\x80\xAE@\n"   // off 19..24 ('@' at 23)
+      "\xE2\x81\xA6@";     // off 25..28 ('@' at 28)
+  FileId f = addStubFile(&store, "raw.cy", rawSrc, false);
+
   Diag diag = {};
   diagInit(&diag);
-
-  // 过长编码、UTF-16 代理项按非法字节转义；C1 控制码点转 <U+XXXX>；
-  // 4 字节 emoji 按 2 列对齐；日文组合浊音（U+3099）、谚文中韵（U+1161）、
-  // 变体选择符（U+FE0F）按 0 列宽对齐。
-  const char* src =
-      "\xC0\xAF\n"                  // off 0..2
-      "\xED\xA0\x80\n"              // off 3..6
-      "\xF0\x9F\x98\x80@\n"         // off 7..12 ('@' at 11)
-      "\xE3\x81\x8B\xE3\x82\x99@\n" // off 13..20 ('@' at 19)
-      "\xE1\x84\x80\xE1\x85\xA1@\n" // off 21..28 ('@' at 27)
-      "a\xEF\xB8\x8F@\n"            // off 29..34 ('@' at 33)
-      "\xC2\x85@";                  // off 35..37 ('@' at 37)
-  FileId f = addSource(&sources, "u.cy", src);
   diagAt(&diag, DIAG_ERROR, (Span){f, 1, 1}, "overlong");
   diagAt(&diag, DIAG_ERROR, (Span){f, 3, 3}, "surrogate");
-  diagAt(&diag, DIAG_ERROR, (Span){f, 11, 1}, "emoji");
-  diagAt(&diag, DIAG_ERROR, (Span){f, 19, 1}, "kana combining");
-  diagAt(&diag, DIAG_ERROR, (Span){f, 27, 1}, "hangul jamo");
-  diagAt(&diag, DIAG_ERROR, (Span){f, 33, 1}, "var selector");
-  diagAt(&diag, DIAG_ERROR, (Span){f, 37, 1}, "c1 control");
+  diagAt(&diag, DIAG_ERROR, (Span){f, 7, 3}, "mid bom");
+  diagAt(&diag, DIAG_ERROR, (Span){f, 13, 1}, "bad byte");
+  diagAt(&diag, DIAG_ERROR, (Span){f, 17, 1}, "c1 control");
+  diagAt(&diag, DIAG_ERROR, (Span){f, 23, 1}, "bidi rlo");
+  diagAt(&diag, DIAG_ERROR, (Span){f, 25, 3}, "bidi lri");
 
-  diagRender(&diag, &sources, out, DIAG_COLOR_NEVER);
+  SourceMap sources = asSourceMap(&store);
+  diagRender(&diag, &sources, rawOut);
 
-  const char* expected =
-      "u.cy:1:2: error: overlong\n"
+  const char* expectedRaw =
+      "raw.cy:1:2: error: overlong\n"
       " 1 | <0xC0><0xAF>\n"
       "   |       ^~~~~~\n"
-      "u.cy:2:1: error: surrogate\n"
+      "raw.cy:2:1: error: surrogate\n"
       " 2 | <0xED><0xA0><0x80>\n"
       "   | ^~~~~~~~~~~~~~~~~~\n"
-      "u.cy:3:5: error: emoji\n"
-      " 3 | \xF0\x9F\x98\x80@\n"
-      "   |   ^\n"
-      "u.cy:4:7: error: kana combining\n"
-      " 4 | \xE3\x81\x8B\xE3\x82\x99@\n"
-      "   |   ^\n"
-      "u.cy:5:7: error: hangul jamo\n"
-      " 5 | \xE1\x84\x80\xE1\x85\xA1@\n"
-      "   |   ^\n"
-      "u.cy:6:5: error: var selector\n"
-      " 6 | a\xEF\xB8\x8F@\n"
-      "   |  ^\n"
-      "u.cy:7:3: error: c1 control\n"
-      " 7 | <U+0085>@\n"
-      "   |         ^\n";
-  checkOutput(out, expected);
+      "raw.cy:3:1: error: mid bom\n"
+      " 3 | <BOM>x\n"
+      "   | ^~~~~\n"
+      "raw.cy:4:2: error: bad byte\n"
+      " 4 | <0x01><0xFF>\n"
+      "   |       ^~~~~~\n"
+      "raw.cy:5:3: error: c1 control\n"
+      " 5 | <U+0085>@\n"
+      "   |         ^\n"
+      "raw.cy:6:5: error: bidi rlo\n"
+      " 6 | a<U+202E>@\n"
+      "   |          ^\n"
+      "raw.cy:7:1: error: bidi lri\n"
+      " 7 | <U+2066>@\n"
+      "   | ^~~~~~~~\n";
+  checkOutput(rawOut, expectedRaw);
   diagFree(&diag);
-  sourceMapFree(&sources);
-  CHECK(fclose(out) == 0);
+  CHECK(fclose(rawOut) == 0);
 }
 
 int main(int argc, char* argv[]) {
@@ -343,11 +365,11 @@ int main(int argc, char* argv[]) {
   }
 
   testStructuredCollection();
-  testUtf8Snippets();
+  testUtf8Escaping();
   testNullGuardsAndHasErrors();
   testLevelsAndLocErrors();
   testSnippetsAndAlignment();
   testEdgeCasesAndGutter();
-  testColorOutputAndRenderOne();
+  testRenderOne();
   return failures ? 1 : 0;
 }

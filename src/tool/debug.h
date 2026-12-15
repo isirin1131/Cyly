@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 // 编译器内部错误底函数：向 stderr 输出纯文本源码位置与原因后 abort()。
-// 刻意不探测终端颜色，避免在内存耗尽或状态损坏时触发额外系统调用。
+// 刻意不引入额外状态或系统调用，确保在内存耗尽或状态损坏时仍能可靠输出。
 [[noreturn]] CYLY_PRINTF(3, 4)
 void cylyInternalError(const char* file, int line, const char* fmt, ...);
 
