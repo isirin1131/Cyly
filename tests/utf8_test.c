@@ -120,33 +120,9 @@ static void testDecodeInvalidBoundaries() {
   checkDecodeInvalid("\xF7\xBF\xBF\xBF", 4); // U+1FFFFF
 }
 
-static void testPredicates() {
-  // utf8IsControl 精确覆盖 C0 (0x00..0x1F)、DEL (0x7F) 与 C1 (0x80..0x9F)。
-  for (uint32_t c = 0x00u; c <= 0x1Fu; c++) CHECK(utf8IsControl(c));
-  CHECK(!utf8IsControl(0x20u));
-  CHECK(!utf8IsControl(0x7Eu));
-  for (uint32_t c = 0x7Fu; c <= 0x9Fu; c++) CHECK(utf8IsControl(c));
-  CHECK(!utf8IsControl(0xA0u));
-  CHECK(!utf8IsControl(0x202Eu));
-  CHECK(!utf8IsControl(0x10FFFFu));
-  CHECK(!utf8IsControl(UINT32_MAX));
-
-  // utf8IsBidiControl 精确覆盖 U+202A..U+202E 与 U+2066..U+2069，不误伤 LRM/RLM/ALM。
-  CHECK(!utf8IsBidiControl(0x061Cu));
-  CHECK(!utf8IsBidiControl(0x200Eu));
-  CHECK(!utf8IsBidiControl(0x200Fu));
-  CHECK(!utf8IsBidiControl(0x2029u));
-  for (uint32_t c = 0x202Au; c <= 0x202Eu; c++) CHECK(utf8IsBidiControl(c));
-  CHECK(!utf8IsBidiControl(0x202Fu));
-  CHECK(!utf8IsBidiControl(0x2065u));
-  for (uint32_t c = 0x2066u; c <= 0x2069u; c++) CHECK(utf8IsBidiControl(c));
-  CHECK(!utf8IsBidiControl(0x206Au));
-}
-
 int main() {
   testBomLength();
   testDecodeValidBoundaries();
   testDecodeInvalidBoundaries();
-  testPredicates();
   return failures ? 1 : 0;
 }

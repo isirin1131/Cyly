@@ -20,13 +20,6 @@ extern "C" {
 // 遇到空指针、空输入、截断、过长编码、代理项或越界码点时返回 0（且不修改 *outCp）。
 [[nodiscard]] size_t utf8Decode(const char* bytes, size_t len, uint32_t* outCp);
 
-// 判断码点是否属于控制字符（C0: U+0000..U+001F、DEL: U+007F、C1: U+0080..U+009F）。
-[[nodiscard]] bool utf8IsControl(uint32_t cp);
-
-// 判断码点是否属于显式双向排版（BiDi）控制符：
-// 嵌入/覆盖（U+202A..U+202E）与隔离（U+2066..U+2069）。
-[[nodiscard]] bool utf8IsBidiControl(uint32_t cp);
-
 #ifdef __cplusplus
 }
 #endif

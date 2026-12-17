@@ -57,12 +57,3 @@ size_t utf8Decode(const char* bytes, size_t len, uint32_t* outCp) {
   if (outCp != nullptr) *outCp = cp;
   return need;
 }
-
-bool utf8IsControl(uint32_t cp) {
-  return cp < 0x20u || (cp >= 0x7Fu && cp <= 0x9Fu);
-}
-
-bool utf8IsBidiControl(uint32_t cp) {
-  return (cp >= 0x202Au && cp <= 0x202Eu) ||
-         (cp >= 0x2066u && cp <= 0x2069u);
-}

@@ -24,7 +24,7 @@ ice = run("--ice")
 check_aborted(ice)
 assert not ice.stdout
 assert "cyly: internal error: ".encode() in ice.stderr
-assert "diag_test.c:".encode() in ice.stderr
+assert "debug_test.c:".encode() in ice.stderr
 assert ": 坏状态 boom\n".encode() in ice.stderr
 assert b"\x1b[" not in ice.stderr
 
