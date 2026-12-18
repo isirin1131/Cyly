@@ -13,19 +13,16 @@ static void* reallocOrDie(void* ptr, size_t size) {
   return next;
 }
 
-static size_t lineTailLen(const char* s, uint32_t len, uint32_t off) {
-  uint32_t end = off;
-  while (end < len && s[end] != '\n' && s[end] != '\r') end++;
-  return end - off;
-}
-
 static void indexAndCheck(sourceFile* f, diag* d) {
+  // 行表不变量：lineCount >= 1，lineStarts[0] == 0，严格递增，且末项 <= f->len
+  // （空文件或末尾字节为 '\n' 时末项等于 f->len，因为新行起点记为 i + 1）。
   uint32_t cap = 32;
   f->lineStarts = reallocOrDie(nullptr, cap * sizeof(uint32_t));
   f->lineStarts[0] = 0;
   f->lineCount = 1;
   uint32_t lastErrLine = 0; // 同一行只报第一处文件级错误
 
+  // 跳过开头合法 BOM（若存在），之后扫描中再遇到 U+FEFF 即判定非法。
   for (uint32_t i = (uint32_t)utf8BomLength(f->bytes, f->len); i < f->len;) {
     uint32_t cp = 0;
     size_t step = utf8Decode(f->bytes + i, f->len - i, &cp);
@@ -33,13 +30,14 @@ static void indexAndCheck(sourceFile* f, diag* d) {
 
     if (step == 0) {
       err = "非法的 UTF-8 字节序列";
-      step = 1;
+      step = 1; // 按单字节步进跳过坏字节，配合 lastErrLine 避免同行刷屏
     } else if (cp == '\n') {
       if (f->lineCount == cap) {
         cap *= 2u;
         f->lineStarts =
             reallocOrDie(f->lineStarts, (size_t)cap * sizeof(uint32_t));
       }
+      // 记录 '\n' 之后的新行起始偏移；当 '\n' 为末尾字节（i == f->len - 1）时等于 f->len。
       f->lineStarts[f->lineCount++] = i + 1;
     } else if (cp == 0) {
       err = "源码中禁止包含 NUL 字节";
@@ -51,6 +49,7 @@ static void indexAndCheck(sourceFile* f, diag* d) {
 
     if (err != nullptr && f->lineCount != lastErrLine) {
       lastErrLine = f->lineCount;
+      // 文件级错误不附带源码片段，避免将 NUL 或非法 UTF-8 字节直接输出到终端。
       diagReportAt(d, DIAG_ERROR, f->name, f->lineCount, nullptr, 0, "%s", err);
     }
     i += (uint32_t)step;
@@ -89,6 +88,10 @@ fileId sourceMapFind(const sourceMap* map, const char* name) {
 
 uint32_t sourceFileLine(const sourceFile* file, uint32_t offset) {
   CYLY_ASSERT(offset <= file->len);
+  // 在左闭右开区间 [lo, hi) 上二分查找满足 lineStarts[lo] <= offset 的最大下标：
+  //   - 不变量：lineStarts[lo] <= offset；hi < lineCount 时 lineStarts[hi] > offset，
+  //     hi == lineCount 时视作 lineStarts[hi] 为无穷大；
+  //   - 退出时：lo + 1 == hi，返回 1 起算行号 lo + 1。
   uint32_t lo = 0, hi = file->lineCount;
   while (lo + 1 < hi) {
     uint32_t mid = lo + (hi - lo) / 2;
@@ -106,9 +109,12 @@ void sourceDiag(const sourceMap* map, diag* d, diagLevel level,
     diagReportAtV(d, level, nullptr, 0, nullptr, 0, fmt, args);
   } else {
     const sourceFile* f = sourceMapGet(map, span.file);
+    // 半开区间 [beginOffset, endOffset) 允许 endOffset == f->len；
+    // 两者相等时（如 EOF 位置）片段长度为 0，diagReportAtV 不会解引用尾后指针。
+    CYLY_ASSERT(span.beginOffset <= span.endOffset && span.endOffset <= f->len);
     diagReportAtV(d, level, f->name, sourceFileLine(f, span.beginOffset),
                   f->bytes + span.beginOffset,
-                  lineTailLen(f->bytes, f->len, span.beginOffset), fmt, args);
+                  span.endOffset - span.beginOffset, fmt, args);
   }
   va_end(args);
 }
