@@ -1,5 +1,5 @@
-#ifndef Cyly_diag_h
-#define Cyly_diag_h
+#ifndef Cyly_tool_diag_h
+#define Cyly_tool_diag_h
 
 #include <stdarg.h>
 #include <stddef.h>

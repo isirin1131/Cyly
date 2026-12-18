@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#include "diag.h"
+#include "tool/diag.h"
 
 // 多文件源码存储、文件级格式校验与字节偏移 -> 行号映射：
 //   - sourceMap 直接 `{}` 零初始化，一次性 CLI 进程退出时由系统统一回收内存；

@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "diag.h"
 #include "source.h"
 #include "tool/debug.h"
+#include "tool/diag.h"
 
 static bool readFile(diag* d, const char* path, const char** outBytes,
                      uint32_t* outLen) {

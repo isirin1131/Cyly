@@ -1,4 +1,4 @@
-#include "diag.h"
+#include "tool/diag.h"
 
 #include <stdio.h>
 
