@@ -24,6 +24,7 @@ static void indexAndCheck(sourceFile* f, diag* d) {
   f->lineStarts = reallocOrDie(nullptr, cap * sizeof(uint32_t));
   f->lineStarts[0] = 0;
   f->lineCount = 1;
+  uint32_t lastErrLine = 0; // 同一行只报第一处文件级错误
 
   for (uint32_t i = (uint32_t)utf8BomLength(f->bytes, f->len); i < f->len;) {
     uint32_t cp = 0;
@@ -48,9 +49,9 @@ static void indexAndCheck(sourceFile* f, diag* d) {
       err = "源码中禁止出现孤立的回车符 CR";
     }
 
-    if (err != nullptr) {
-      diagReportAt(d, DIAG_ERROR, f->name, f->lineCount, f->bytes + i,
-                   lineTailLen(f->bytes, f->len, i), "%s", err);
+    if (err != nullptr && f->lineCount != lastErrLine) {
+      lastErrLine = f->lineCount;
+      diagReportAt(d, DIAG_ERROR, f->name, f->lineCount, nullptr, 0, "%s", err);
     }
     i += (uint32_t)step;
   }
